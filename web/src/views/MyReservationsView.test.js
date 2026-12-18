@@ -163,7 +163,7 @@ describe('MyReservationsView', () => {
 
     it('handles fetch error gracefully', async () => {
       axios.get.mockRejectedValueOnce({
-        response: { data: { error: 'Failed to fetch reservations' } }
+        response: { data: { message: 'Failed to fetch reservations' } }
       })
 
       createWrapper()
@@ -281,7 +281,7 @@ describe('MyReservationsView', () => {
       await flushPromises()
 
       axios.delete.mockRejectedValueOnce({
-        response: { data: { error: 'Cannot cancel within 2 hours of start' } }
+        response: { data: { message: 'Cannot cancel within 2 hours of start' } }
       })
 
       const vm = wrapper.vm
@@ -400,7 +400,7 @@ describe('MyReservationsView', () => {
   describe('Alert Dismissal', () => {
     it('can dismiss error alert', async () => {
       axios.get.mockRejectedValueOnce({
-        response: { data: { error: 'Test error' } }
+        response: { data: { message: 'Test error' } }
       })
 
       createWrapper()

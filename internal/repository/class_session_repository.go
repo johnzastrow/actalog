@@ -38,8 +38,8 @@ func (r *ClassSessionRepository) Create(session *domain.ClassSession) error {
 			session.Name,
 			session.Description,
 			session.WorkoutID,
-			session.StartTime,
-			session.EndTime,
+			session.StartTime.UTC(),
+			session.EndTime.UTC(),
 			session.Capacity,
 			session.Status,
 			session.CreatedAt,
@@ -54,8 +54,8 @@ func (r *ClassSessionRepository) Create(session *domain.ClassSession) error {
 		session.Name,
 		session.Description,
 		session.WorkoutID,
-		session.StartTime,
-		session.EndTime,
+		session.StartTime.UTC(),
+		session.EndTime.UTC(),
 		session.Capacity,
 		session.Status,
 		session.CreatedAt,
@@ -181,7 +181,7 @@ func (r *ClassSessionRepository) GetByOrganizationID(orgID int64, startDate, end
 		ORDER BY cs.start_time ASC
 	`)
 
-	rows, err := r.db.Query(query, orgID, startDate, endDate)
+	rows, err := r.db.Query(query, orgID, startDate.UTC(), endDate.UTC())
 	if err != nil {
 		return nil, fmt.Errorf("failed to list class sessions: %w", err)
 	}
@@ -207,7 +207,7 @@ func (r *ClassSessionRepository) GetByOrganizationIDWithUserStatus(orgID, userID
 		ORDER BY cs.start_time ASC
 	`)
 
-	rows, err := r.db.Query(query, userID, orgID, startDate, endDate)
+	rows, err := r.db.Query(query, userID, orgID, startDate.UTC(), endDate.UTC())
 	if err != nil {
 		return nil, fmt.Errorf("failed to list class sessions with user status: %w", err)
 	}
@@ -234,7 +234,7 @@ func (r *ClassSessionRepository) GetUpcomingByCoachID(coachUserID int64, limit i
 		LIMIT ?
 	`)
 
-	rows, err := r.db.Query(query, coachUserID, time.Now(), limit)
+	rows, err := r.db.Query(query, coachUserID, time.Now().UTC(), limit)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list coach sessions: %w", err)
 	}
@@ -260,7 +260,7 @@ func (r *ClassSessionRepository) GetAllUpcoming(limit int) ([]*domain.ClassSessi
 		LIMIT ?
 	`)
 
-	rows, err := r.db.Query(query, time.Now(), limit)
+	rows, err := r.db.Query(query, time.Now().UTC(), limit)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list all upcoming sessions: %w", err)
 	}
@@ -468,8 +468,8 @@ func (r *ClassSessionRepository) Update(session *domain.ClassSession) error {
 		session.Name,
 		session.Description,
 		session.WorkoutID,
-		session.StartTime,
-		session.EndTime,
+		session.StartTime.UTC(),
+		session.EndTime.UTC(),
 		session.Capacity,
 		session.Status,
 		session.UpdatedAt,
@@ -493,23 +493,6 @@ func (r *ClassSessionRepository) UpdateStatus(id int64, status string) error {
 	_, err := r.db.Exec(query, status, time.Now(), id)
 	if err != nil {
 		return fmt.Errorf("failed to update class session status: %w", err)
-	}
-
-	return nil
-}
-
-// Cancel cancels a session with reason
-func (r *ClassSessionRepository) Cancel(id int64, reason string) error {
-	now := time.Now()
-	query := rebindQuery(`
-		UPDATE class_sessions
-		SET status = ?, cancelled_at = ?, cancelled_reason = ?, updated_at = ?
-		WHERE id = ?
-	`)
-
-	_, err := r.db.Exec(query, domain.SessionStatusCancelled, now, reason, now, id)
-	if err != nil {
-		return fmt.Errorf("failed to cancel class session: %w", err)
 	}
 
 	return nil
@@ -552,7 +535,7 @@ func (r *ClassSessionRepository) ExistsByTemplateAndStartTime(templateID int64, 
 	`)
 
 	var count int
-	err := r.db.QueryRow(query, templateID, startTime).Scan(&count)
+	err := r.db.QueryRow(query, templateID, startTime.UTC()).Scan(&count)
 	if err != nil {
 		return false, err
 	}
@@ -666,7 +649,7 @@ func (r *ClassSessionRepository) GetFutureSessionIDsByTemplateID(templateID int6
 		WHERE template_id = ? AND start_time > ?
 	`)
 
-	rows, err := r.db.Query(query, templateID, after)
+	rows, err := r.db.Query(query, templateID, after.UTC())
 	if err != nil {
 		return nil, fmt.Errorf("failed to get future session IDs by template: %w", err)
 	}

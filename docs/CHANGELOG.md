@@ -5,7 +5,28 @@ All notable changes to ActaLog will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.5.0] - 2026-12-18 — Class scheduling fixes
+
+This release adds a column to `reservations` (migration 0.37.0).
+
+### Fixed
+- A class can no longer be overbooked by simultaneous requests. Each booking,
+  cancellation and waitlist change now locks the class and takes effect as a whole.
+- The credit balance works on MariaDB and MySQL; it gave a server error.
+- Booking spends a class credit if the member has one. The credit comes back when
+  the member cancels before the class starts, or when the gym cancels the class.
+  Deleting a class gives back only credits that were spent.
+- When a place opens up, the first member on the waitlist gets it and is notified.
+- Cancelling a class cancels its reservations and waitlist and notifies the members.
+  Notices about deleted classes are no longer lost.
+- Members can rejoin a waitlist after leaving it. They can no longer join one while
+  the class has free places, or when they already have a place.
+- A cancelled class can no longer be marked as completed.
+- Credits added by an admin must be positive.
+- Unknown documents, packages, gyms, classes and waitlist entries give "not found"
+  instead of a server error.
+- PostgreSQL: class times sent with a time zone offset are stored correctly.
+- The schedule, reservation and credit pages show the reason when a request is refused.
 
 ### Changed
 - Routes and wiring moved from `cmd/actalog/main.go` to `internal/server`, so

@@ -199,26 +199,15 @@ type UserClassCreditsRepository interface {
 	GetByUserID(userID int64) ([]*UserClassCredits, error)
 	GetByUserAndOrganization(userID, orgID int64) ([]*UserClassCredits, error)
 	GetAvailableCredits(userID, orgID int64) (int, error)
-	UseCredit(userID, orgID int64) error    // Deducts 1 credit from oldest non-expired balance
-	RefundCredit(userID, orgID int64) error // Restores 1 credit (opposite of UseCredit)
 	GetExpiringSoon(daysAhead int) ([]*UserClassCredits, error)
 	Update(credits *UserClassCredits) error
 }
 
-// WaitlistRepository defines the interface for waitlist data access
+// WaitlistRepository reads waitlists. BookingRepository changes them.
 type WaitlistRepository interface {
-	Create(entry *WaitlistEntry) error
-	GetByID(id int64) (*WaitlistEntry, error)
 	GetBySessionID(sessionID int64) ([]*WaitlistEntry, error)
 	GetByUserID(userID int64) ([]*WaitlistEntry, error)
-	GetBySessionAndUser(sessionID, userID int64) (*WaitlistEntry, error)
-	GetNextInLine(sessionID int64) (*WaitlistEntry, error)
 	GetPosition(sessionID, userID int64) (int, error)
-	Promote(id int64) error
-	Cancel(id int64) error
-	ExpireOldEntries() (int, error)         // Expires entries for past sessions
-	ReorderPositions(sessionID int64) error // Reorders positions after promotion/cancellation
-	Delete(id int64) error
 	// Bulk delete for template deletion
 	DeleteBySessionIDs(sessionIDs []int64) error
 }

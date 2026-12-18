@@ -99,6 +99,7 @@
                 :class="notification.read_at ? 'text-grey-lighten-1' : 'text-grey-darken-1'"
               >
                 <markdown-renderer :content="notification.message" />
+                <span v-if="classTime(notification)">Class time: {{ classTime(notification) }}</span>
               </div>
 
               <!-- Timestamp -->
@@ -290,6 +291,17 @@ const deleteNotification = async (id) => {
   }
 }
 
+// Notifications about a class carry its start time, shown in the member's time zone
+const classTime = (notification) => {
+  if (!['class_cancelled', 'waitlist_promotion'].includes(notification.type)) return ''
+  try {
+    const start = new Date(JSON.parse(notification.data).start_time)
+    return start.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+  } catch {
+    return ''
+  }
+}
+
 const getNotificationIcon = (type) => {
   switch (type) {
     case 'pr_achievement':
@@ -302,6 +314,10 @@ const getNotificationIcon = (type) => {
       return 'mdi-medal'
     case 'consistency_inactivity':
       return 'mdi-clock-alert-outline'
+    case 'class_cancelled':
+      return 'mdi-calendar-remove'
+    case 'waitlist_promotion':
+      return 'mdi-calendar-check'
     default:
       return 'mdi-bell'
   }
@@ -319,6 +335,10 @@ const getNotificationColor = (type) => {
       return 'success'
     case 'consistency_inactivity':
       return 'warning'
+    case 'class_cancelled':
+      return 'error'
+    case 'waitlist_promotion':
+      return 'success'
     default:
       return 'grey'
   }

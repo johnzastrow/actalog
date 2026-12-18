@@ -897,4 +897,14 @@ describe('NotificationsView', () => {
       consoleSpy.mockRestore()
     })
   })
+
+  it('shows the class time for class notifications only', () => {
+    setupDefaultMocks()
+    wrapper = shallowMount(NotificationsView)
+    const data = JSON.stringify({ session_id: 1, start_time: '2026-12-21T17:30:00Z' })
+    expect(wrapper.vm.classTime({ type: 'waitlist_promotion', data })).toMatch(/\d:30/)
+    expect(wrapper.vm.classTime({ type: 'class_cancelled', data })).toMatch(/\d:30/)
+    expect(wrapper.vm.classTime({ type: 'pr_achievement', data })).toBe('')
+    expect(wrapper.vm.classTime({ type: 'class_cancelled', data: '' })).toBe('')
+  })
 })

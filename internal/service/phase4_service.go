@@ -14,9 +14,10 @@ var (
 	ErrDocumentNotFound       = errors.New("document not found")
 	ErrUserDocumentNotFound   = errors.New("user document not found")
 	ErrClassPackageNotFound   = errors.New("class package not found")
-	ErrInsufficientCredits    = errors.New("insufficient credits")
-	ErrWaitlistEntryNotFound  = errors.New("waitlist entry not found")
-	ErrAlreadyOnWaitlist      = errors.New("user is already on the waitlist")
+	ErrInvalidCredits         = errors.New("credits must be positive")
+	ErrSessionHasPlaces       = domain.ErrSessionHasPlaces
+	ErrWaitlistEntryNotFound  = domain.ErrWaitlistEntryNotFound
+	ErrAlreadyOnWaitlist      = domain.ErrAlreadyOnWaitlist
 	ErrNotificationNotFound   = errors.New("notification not found")
 	ErrDocumentAlreadyTracked = errors.New("document is already being tracked for this user")
 )
@@ -29,8 +30,7 @@ type Phase4Service struct {
 	creditsRepo      domain.UserClassCreditsRepository
 	waitlistRepo     domain.WaitlistRepository
 	notificationRepo domain.ClassNotificationRepository
-	reservationRepo  domain.ReservationRepository
-	sessionRepo      domain.ClassSessionRepository
+	bookingRepo      domain.BookingRepository
 	orgRepo          domain.OrganizationRepository
 	auditLogRepo     domain.AuditLogRepository
 }
@@ -43,8 +43,7 @@ func NewPhase4Service(
 	creditsRepo domain.UserClassCreditsRepository,
 	waitlistRepo domain.WaitlistRepository,
 	notificationRepo domain.ClassNotificationRepository,
-	reservationRepo domain.ReservationRepository,
-	sessionRepo domain.ClassSessionRepository,
+	bookingRepo domain.BookingRepository,
 	orgRepo domain.OrganizationRepository,
 	auditLogRepo domain.AuditLogRepository,
 ) *Phase4Service {
@@ -55,8 +54,7 @@ func NewPhase4Service(
 		creditsRepo:      creditsRepo,
 		waitlistRepo:     waitlistRepo,
 		notificationRepo: notificationRepo,
-		reservationRepo:  reservationRepo,
-		sessionRepo:      sessionRepo,
+		bookingRepo:      bookingRepo,
 		orgRepo:          orgRepo,
 		auditLogRepo:     auditLogRepo,
 	}
@@ -347,9 +345,13 @@ func (s *Phase4Service) PurchaseCredits(adminUserID int64, userID, orgID int64, 
 			creditsToAdd = pkg.Credits
 		}
 		if pkg.ValidityDays != nil {
-			exp := time.Now().AddDate(0, 0, *pkg.ValidityDays)
+			exp := time.Now().UTC().AddDate(0, 0, *pkg.ValidityDays)
 			expiresAt = &exp
 		}
+	}
+
+	if creditsToAdd <= 0 {
+		return ErrInvalidCredits
 	}
 
 	creditRecord := &domain.UserClassCredits{
@@ -392,11 +394,6 @@ func (s *Phase4Service) GetAvailableCredits(userID, orgID int64) (int, error) {
 	return s.creditsRepo.GetAvailableCredits(userID, orgID)
 }
 
-// UseCredit deducts one credit from a user's balance
-func (s *Phase4Service) UseCredit(userID, orgID int64) error {
-	return s.creditsRepo.UseCredit(userID, orgID)
-}
-
 // GetExpiringCredits retrieves credits expiring within daysAhead days
 func (s *Phase4Service) GetExpiringCredits(daysAhead int) ([]*domain.UserClassCredits, error) {
 	return s.creditsRepo.GetExpiringSoon(daysAhead)
@@ -408,32 +405,9 @@ func (s *Phase4Service) GetExpiringCredits(daysAhead int) ([]*domain.UserClassCr
 
 // JoinWaitlist adds a user to a session's waitlist
 func (s *Phase4Service) JoinWaitlist(userID, sessionID int64) (*domain.WaitlistEntry, error) {
-	// Check if session exists
-	session, err := s.sessionRepo.GetByID(sessionID)
+	entry, err := s.bookingRepo.JoinWaitlist(sessionID, userID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get session: %w", err)
-	}
-	if session == nil {
-		return nil, ErrClassSessionNotFound
-	}
-
-	// Check if already on waitlist
-	existing, err := s.waitlistRepo.GetBySessionAndUser(sessionID, userID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("failed to check existing waitlist entry: %w", err)
-	}
-	if existing != nil && existing.Status == domain.WaitlistStatusWaiting {
-		return nil, ErrAlreadyOnWaitlist
-	}
-
-	entry := &domain.WaitlistEntry{
-		SessionID: sessionID,
-		UserID:    userID,
-		Status:    domain.WaitlistStatusWaiting,
-	}
-
-	if err := s.waitlistRepo.Create(entry); err != nil {
-		return nil, fmt.Errorf("failed to create waitlist entry: %w", err)
+		return nil, err
 	}
 
 	s.logAudit(userID, nil, domain.EventWaitlistJoined, map[string]interface{}{
@@ -460,100 +434,17 @@ func (s *Phase4Service) GetUserWaitlistEntries(userID int64) ([]*domain.Waitlist
 	return s.waitlistRepo.GetByUserID(userID)
 }
 
-// CancelWaitlistEntry removes a user from the waitlist by entry ID
-func (s *Phase4Service) CancelWaitlistEntry(userID int64, entryID int64) error {
-	entry, err := s.waitlistRepo.GetByID(entryID)
-	if err != nil {
-		return fmt.Errorf("failed to get waitlist entry: %w", err)
-	}
-	if entry == nil {
-		return ErrWaitlistEntryNotFound
-	}
-
-	// Only the user or admin can cancel
-	if entry.UserID != userID {
-		return ErrNotAuthorized
-	}
-
-	if err := s.waitlistRepo.Cancel(entryID); err != nil {
-		return fmt.Errorf("failed to cancel waitlist entry: %w", err)
-	}
-
-	// Reorder positions
-	if err := s.waitlistRepo.ReorderPositions(entry.SessionID); err != nil {
-		return fmt.Errorf("failed to reorder waitlist positions: %w", err)
+// CancelWaitlistBySession removes a user from a session's waitlist
+func (s *Phase4Service) CancelWaitlistBySession(userID, sessionID int64) error {
+	if err := s.bookingRepo.LeaveWaitlist(sessionID, userID); err != nil {
+		return err
 	}
 
 	s.logAudit(userID, nil, domain.EventWaitlistCancelled, map[string]interface{}{
-		"waitlist_entry_id": entryID,
-		"session_id":        entry.SessionID,
+		"session_id": sessionID,
 	})
 
 	return nil
-}
-
-// CancelWaitlistBySession removes a user from a session's waitlist
-func (s *Phase4Service) CancelWaitlistBySession(userID, sessionID int64) error {
-	entry, err := s.waitlistRepo.GetBySessionAndUser(sessionID, userID)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrWaitlistEntryNotFound
-		}
-		return fmt.Errorf("failed to get waitlist entry: %w", err)
-	}
-	if entry == nil {
-		return ErrWaitlistEntryNotFound
-	}
-
-	return s.CancelWaitlistEntry(userID, entry.ID)
-}
-
-// PromoteFromWaitlist promotes the next person in line and creates a reservation
-func (s *Phase4Service) PromoteFromWaitlist(sessionID int64) (*domain.WaitlistEntry, error) {
-	// Get next in line
-	entry, err := s.waitlistRepo.GetNextInLine(sessionID)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil // No one on waitlist
-		}
-		return nil, fmt.Errorf("failed to get next in line: %w", err)
-	}
-
-	// Promote the entry
-	if err := s.waitlistRepo.Promote(entry.ID); err != nil {
-		return nil, fmt.Errorf("failed to promote waitlist entry: %w", err)
-	}
-
-	// Create a reservation for the user
-	reservation := &domain.Reservation{
-		SessionID: sessionID,
-		UserID:    entry.UserID,
-		Status:    domain.ReservationStatusReserved,
-	}
-	if err := s.reservationRepo.Create(reservation); err != nil {
-		return nil, fmt.Errorf("failed to create reservation: %w", err)
-	}
-
-	// Reorder remaining positions
-	if err := s.waitlistRepo.ReorderPositions(sessionID); err != nil {
-		return nil, fmt.Errorf("failed to reorder positions: %w", err)
-	}
-
-	// Create notification for promoted user
-	s.createNotification(entry.UserID, &sessionID, nil, &entry.ID, domain.NotificationTypeWaitlistPromotion, time.Now())
-
-	s.logAudit(entry.UserID, nil, domain.EventWaitlistPromoted, map[string]interface{}{
-		"waitlist_entry_id": entry.ID,
-		"session_id":        sessionID,
-		"reservation_id":    reservation.ID,
-	})
-
-	return entry, nil
-}
-
-// ExpireOldWaitlistEntries expires waitlist entries for past sessions
-func (s *Phase4Service) ExpireOldWaitlistEntries() (int, error) {
-	return s.waitlistRepo.ExpireOldEntries()
 }
 
 // ============================================

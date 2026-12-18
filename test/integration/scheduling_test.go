@@ -3,6 +3,7 @@ package integration
 import (
 	"fmt"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 )
@@ -55,6 +56,136 @@ func first(reply map[string]any, list string) map[string]any {
 	return reply[list].([]any)[0].(map[string]any)
 }
 
+// notified checks how many messages of a kind are on the member's Notifications page
+func (g *gym) notified(who as, kind string, want int) {
+	g.t.Helper()
+	list, _ := g.call(who, http.MethodGet, "/api/notifications", http.StatusOK, nil)["notifications"].([]any)
+	got := 0
+	for _, n := range list {
+		if n.(map[string]any)["type"] == kind {
+			got++
+		}
+	}
+	if got != want {
+		g.t.Errorf("%d notifications of type %s, want %d: %v", got, kind, want, list)
+	}
+}
+
+// TestSimultaneousBookings sends requests for the same class at the same moment
+func TestSimultaneousBookings(t *testing.T) {
+	g := newGym(t)
+	const members, places = 6, 2
+	crowd := make([]as, members)
+	for i := range crowd {
+		crowd[i] = g.user(fmt.Sprintf("crowd%d", i), "admin") // admins need no subscription
+	}
+	// atOnce has every member send the request and counts the replies by status
+	atOnce := func(who []as, method, path string) map[int]int {
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		codes, start := map[int]int{}, make(chan struct{})
+		for _, member := range who {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				code := g.send(member, method, path, nil).Code
+				mu.Lock()
+				defer mu.Unlock()
+				codes[code]++
+			}()
+		}
+		close(start)
+		wg.Wait()
+		return codes
+	}
+	for round := range 5 {
+		s := g.session(places)
+		if codes := atOnce(crowd, http.MethodPost, "/api"+s+"/reserve"); codes[http.StatusCreated] != places || codes[http.StatusConflict] != members-places {
+			t.Fatalf("round %d: replies %v, want %d booked and the others refused", round, codes, places)
+		}
+		g.count(g.admin, "/api/admin"+s+"/roster", places)
+
+		// Everyone asks for the waitlist; only those without a place get on, in distinct positions
+		if codes := atOnce(crowd, http.MethodPost, "/api"+s+"/waitlist"); codes[http.StatusCreated] != members-places {
+			t.Fatalf("round %d: waitlist replies %v", round, codes)
+		}
+		waiting := g.count(g.admin, "/api"+s+"/waitlist", members-places)["waitlist"].([]any)
+		for i, entry := range waiting {
+			if position := entry.(map[string]any)["position"]; position != float64(i+1) {
+				t.Errorf("round %d: position %v, want %d", round, position, i+1)
+			}
+		}
+		// Everyone cancels: each free place passes on, and nobody has two
+		atOnce(crowd, http.MethodDelete, "/api"+s+"/reserve")
+		roster := g.call(g.admin, http.MethodGet, "/api/admin"+s+"/roster", http.StatusOK, nil)["count"].(float64)
+		left := g.call(g.admin, http.MethodGet, "/api"+s+"/waitlist", http.StatusOK, nil)["count"].(float64)
+		if roster > places || (left > 0 && roster < places) {
+			t.Errorf("round %d: %v booked and %v waiting for %d places", round, roster, left, places)
+		}
+	}
+
+	// One credit, two classes at once: it is spent once
+	one := crowd[0]
+	g.call(g.admin, http.MethodPost, fmt.Sprintf("%s/users/%d/credits", g.adminAPI, one.id), http.StatusCreated, map[string]any{"credits": 1})
+	paths := []string{"/api" + g.session(1) + "/reserve", "/api" + g.session(1) + "/reserve"}
+	var wg sync.WaitGroup
+	for _, path := range paths {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if w := g.send(one, http.MethodPost, path, nil); w.Code != http.StatusCreated {
+				t.Errorf("%s = %d: %s", path, w.Code, w.Body.String())
+			}
+		}()
+	}
+	wg.Wait()
+	used := first(g.call(one, http.MethodGet, g.api+"/users/me/credits", http.StatusOK, nil), "credit_records")["credits_used"]
+	if used != 1.0 {
+		t.Errorf("credits_used = %v, want 1", used)
+	}
+}
+
+func TestWaitlistPromotion(t *testing.T) {
+	g := newGym(t)
+	carl, dora := g.user("carl", "admin"), g.user("dora", "admin")
+	s := g.session(1)
+	reserve, waitlist := "/api"+s+"/reserve", "/api"+s+"/waitlist"
+	g.create(g.ann, reserve, nil)
+	for _, member := range []as{g.ben, carl, dora} {
+		g.call(member, http.MethodPost, waitlist, http.StatusCreated, nil)
+	}
+
+	// The first in line gets the place and a message, and the others move up
+	g.call(g.ann, http.MethodDelete, reserve, http.StatusOK, nil)
+	g.count(g.ben, "/api/users/me/reservations/upcoming", 1)
+	g.count(g.ben, "/api/users/me/waitlist", 0)
+	g.notified(g.ben, "waitlist_promotion", 1)
+	g.notified(carl, "waitlist_promotion", 0)
+	if position := g.call(carl, http.MethodGet, waitlist+"/position", http.StatusOK, nil)["position"]; position != 1.0 {
+		t.Errorf("position = %v, want 1", position)
+	}
+	g.call(g.ann, http.MethodPost, reserve, http.StatusConflict, nil) // the place is gone
+
+	// A higher capacity lets the next one in
+	g.call(g.admin, http.MethodPut, g.adminAPI+s, http.StatusOK, map[string]any{"name": "Class", "capacity": 2,
+		"start_time": g.nextHour.Format(time.RFC3339), "end_time": g.nextHour.Add(time.Hour).Format(time.RFC3339)})
+	g.count(g.admin, "/api/admin"+s+"/roster", 2)
+	g.notified(carl, "waitlist_promotion", 1)
+	g.count(g.admin, waitlist, 1)
+
+	// Cancelling the class clears bookings and waitlist, and tells everyone
+	g.call(g.admin, http.MethodPost, g.adminAPI+s+"/cancel", http.StatusOK, map[string]any{"reason": "Holiday"})
+	for _, member := range []as{g.ben, carl, dora} {
+		g.count(member, "/api/users/me/reservations/upcoming", 0)
+		g.count(member, "/api/users/me/waitlist", 0)
+		g.notified(member, "class_cancelled", 1)
+	}
+	g.notified(g.ann, "class_cancelled", 0)
+	g.call(g.admin, http.MethodPost, "/api/admin"+s+"/complete", http.StatusBadRequest, nil)
+	g.call(g.ann, http.MethodPost, waitlist, http.StatusBadRequest, nil)
+}
+
 func TestReservations(t *testing.T) {
 	g := newGym(t)
 	s := g.session(1)
@@ -80,9 +211,13 @@ func TestReservations(t *testing.T) {
 	g.create(g.ben, reserve, nil)
 	g.call(g.ann, http.MethodPost, reserve, http.StatusConflict, nil)
 	g.call(g.ben, http.MethodDelete, reserve, http.StatusOK, nil)
-	g.create(g.ann, reserve, nil)
 
-	// Waitlist
+	// The waitlist is only for a full class, and not for those who are in it
+	g.call(g.ben, http.MethodPost, waitlist, http.StatusConflict, nil)
+	g.create(g.ann, reserve, nil)
+	g.call(g.ann, http.MethodPost, waitlist, http.StatusConflict, nil)
+	g.call(g.ben, http.MethodGet, waitlist+"/position", http.StatusNotFound, nil)
+	g.call(g.ben, http.MethodDelete, waitlist, http.StatusNotFound, nil)
 	if position := g.call(g.ben, http.MethodPost, waitlist, http.StatusCreated, nil)["position"]; position != 1.0 {
 		t.Errorf("position = %v, want 1", position)
 	}
@@ -94,6 +229,9 @@ func TestReservations(t *testing.T) {
 	g.count(g.coach, waitlist, 1)
 	g.call(g.ben, http.MethodDelete, waitlist, http.StatusOK, nil)
 	g.count(g.admin, waitlist, 0)
+	g.call(g.ben, http.MethodDelete, waitlist, http.StatusNotFound, nil)
+	g.call(g.ben, http.MethodPost, waitlist, http.StatusCreated, nil) // back in line
+	g.call(g.ben, http.MethodPost, "/api/sessions/999999/waitlist", http.StatusNotFound, nil)
 
 	// A cancelled class takes no bookings
 	s = g.session(5)
@@ -228,6 +366,7 @@ func TestClassTemplates(t *testing.T) {
 	if n := len(sessions()); n != 0 {
 		t.Errorf("%d sessions left", n)
 	}
+	g.notified(g.ann, "class_cancelled", 1)
 	g.count(g.ann, "/api/users/me/reservations/upcoming", 0)
 	g.call(g.admin, http.MethodGet, api, http.StatusNotFound, nil)
 
@@ -265,6 +404,15 @@ func TestSessionChanges(t *testing.T) {
 	g.call(g.admin, http.MethodPut, g.adminAPI+s, http.StatusOK, map[string]any{"name": "Moved", "capacity": 7,
 		"start_time": start.Format(time.RFC3339), "end_time": start.Add(time.Hour).Format(time.RFC3339)})
 	session := g.call(g.ann, http.MethodGet, g.api+s, http.StatusOK, nil)
+	// A time with another offset is the same moment
+	for _, offset := range []int{-5 * 3600, 2 * 3600} {
+		local := start.In(time.FixedZone("", offset))
+		id := g.create(g.admin, g.adminAPI+"/sessions", map[string]any{"name": "Abroad", "start_time": local.Format(time.RFC3339)})
+		saved := g.call(g.ann, http.MethodGet, fmt.Sprintf("%s/sessions/%d", g.api, id), http.StatusOK, nil)["start_time"].(string)
+		if got, err := time.Parse(time.RFC3339, saved); err != nil || !got.Equal(start) {
+			t.Errorf("start %v came back as %v", local, saved)
+		}
+	}
 	got, err := time.Parse(time.RFC3339, session["start_time"].(string))
 	if err != nil || !got.Equal(start) || session["name"] != "Moved" || session["capacity"] != 7.0 {
 		t.Errorf("session was not updated: %v (want start %v)", session, start)
@@ -336,13 +484,60 @@ func TestCredits(t *testing.T) {
 			t.Errorf("available_credits = %v, want %v", got, want)
 		}
 	}
-	t.Run("balance", func(t *testing.T) {
-		if *testDBDriver == "mysql" {
-			t.Skip("known bug: the credit balance query uses datetime('now'), which MariaDB does not have")
-		}
-		available(g.ann, 15)
-		available(g.ben, 0)
-		g.count(g.ann, g.api+"/users/me/credits", 2)
-	})
+	available(g.ann, 15)
+	available(g.ben, 0)
+	g.count(g.ann, g.api+"/users/me/credits", 2)
+
+	for _, amount := range []int{0, -5} {
+		g.call(g.admin, http.MethodPost, credits, http.StatusBadRequest, map[string]any{"credits": amount})
+	}
+	for _, path := range []string{"/packages/999999", "/documents/999999"} {
+		g.call(g.admin, http.MethodGet, g.api+path, http.StatusNotFound, nil)
+		g.call(g.admin, http.MethodDelete, g.adminAPI+path, http.StatusNotFound, nil)
+	}
+	g.call(g.admin, http.MethodPost, credits, http.StatusNotFound, map[string]any{"package_id": 999999})
+	nowhere := map[string]any{"name": "X", "credits": 1}
+	g.call(g.admin, http.MethodPost, "/api/admin/gyms/999999/packages", http.StatusNotFound, nowhere)
+	g.call(g.admin, http.MethodPost, "/api/admin/gyms/999999/documents", http.StatusNotFound, nowhere)
+
+	// Booking spends a credit, from the balance that expires first
+	s := g.session(1)
+	reserve := "/api" + s + "/reserve"
+	g.create(g.ann, reserve, nil)
+	available(g.ann, 14)
+	first := first(g.call(g.ann, http.MethodGet, g.api+"/users/me/credits", http.StatusOK, nil), "credit_records")
+	if first["expires_at"] == nil || first["credits_used"] != 1.0 {
+		t.Errorf("the credit did not come from the balance that expires: %v", first)
+	}
+	// A refused booking costs nothing, and cancelling in time gives the credit back
+	g.call(g.ann, http.MethodPost, reserve, http.StatusConflict, nil)
+	available(g.ann, 14)
+	g.call(g.ann, http.MethodDelete, reserve, http.StatusOK, nil)
+	available(g.ann, 15)
+
+	// Members without credits can book, and never gain one by cancelling
+	g.create(g.ben, reserve, nil)
+	available(g.ben, 0)
+	g.call(g.admin, http.MethodPost, fmt.Sprintf("%s/users/%d/credits", g.adminAPI, g.ben.id), http.StatusCreated, map[string]any{"credits": 1})
+	g.create(g.ben, "/api"+g.session(1)+"/reserve", nil)
+	available(g.ben, 0)
+	g.call(g.ben, http.MethodDelete, reserve, http.StatusOK, nil)
+	available(g.ben, 0)
+
+	// The last place given from the waitlist costs a credit too; a cancelled class does not
+	g.create(g.ben, reserve, nil)
+	g.call(g.ann, http.MethodPost, "/api"+s+"/waitlist", http.StatusCreated, nil)
+	g.call(g.ben, http.MethodDelete, reserve, http.StatusOK, nil)
+	available(g.ann, 14)
+	g.call(g.admin, http.MethodPost, g.adminAPI+s+"/cancel", http.StatusOK, map[string]any{})
+	available(g.ann, 15)
+
+	// Once checked in, the credit is spent
+	s = g.session(1)
+	id := g.create(g.ann, "/api"+s+"/reserve", nil)
+	g.call(g.coach, http.MethodPost, fmt.Sprintf("/api/coaches%s/check-in/%d", s, id), http.StatusOK, nil)
+	g.call(g.ann, http.MethodDelete, "/api"+s+"/reserve", http.StatusOK, nil)
+	available(g.ann, 14)
+
 	g.call(g.admin, http.MethodDelete, g.adminAPI+url, http.StatusOK, nil)
 }

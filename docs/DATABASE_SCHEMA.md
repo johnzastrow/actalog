@@ -13,7 +13,7 @@ ActaLog uses a relational database to store user data, workouts, movements, and 
 
 ## Schema Version
 
-**Current Version:** 1.4.0 (migration head: 0.36.0)
+**Current Version:** 1.5.0 (migration head: 0.37.0)
 
 > v0.35.0 adds per-dialect BEFORE UPDATE / BEFORE DELETE triggers on the `users` table that block writes to protected accounts at the database layer (L3 security). See `docs/security/PROTECTED_USERS.md` for the full protected-user policy and recovery procedures.
 
@@ -1611,6 +1611,7 @@ cancelled
 | cancelled_at | TIMESTAMP | NULL | **Cancellation time.** When athlete or admin cancelled. Used for late-cancel policy enforcement. |
 | cancelled_reason | TEXT | NULL | **Cancellation reason.** Why reservation was cancelled. Example: `Late cancel - illness`, `Class cancelled by gym` |
 | no_show_marked_at | TIMESTAMP | NULL | **No-show timestamp.** When system or coach marked athlete as didn't show up. Triggers no-show policy. |
+| credit_id | BIGINT | NULL | **Spent credit.** ID of the `user_class_credits` balance this booking took a credit from. NULL if it spent none, or after the credit was given back. |
 | user_workout_id | BIGINT | FK → user_workouts(id) | **Workout link.** Links to workout log created when athlete checks in. Connects class attendance to performance tracking. |
 | created_at | TIMESTAMP | NOT NULL | **Record creation.** |
 | updated_at | TIMESTAMP | NOT NULL | **Last modification.** |
@@ -1984,6 +1985,7 @@ Error message text is contract-locked: `protected user: writes blocked at db lay
 
 ## Version History
 
+- **v0.37.0**: `reservations.credit_id`, the credit balance a reservation spent
 - **v0.36.0**: `account_tokens` table for password-reset and email-verification links
 - **v0.35.0**: Protected-user BEFORE UPDATE / BEFORE DELETE triggers on `users` table (L3 security, all three dialects)
 - **v0.27.0-beta** (Current Schema): Class scheduling Phase 4 - documents, packages, credits, waitlist, notifications

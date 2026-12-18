@@ -90,6 +90,7 @@ func New(opts Options) *Server {
 	sessionCoachRepo := repository.NewSessionCoachRepository(db)
 	templateCoachRepo := repository.NewTemplateCoachRepository(db)
 	reservationRepo := repository.NewReservationRepository(db)
+	bookingRepo := repository.NewBookingRepository(db)
 	coachAssignmentRepo := repository.NewCoachAssignmentRepository(db)
 
 	// Phase 4 repositories (documents, credits, waitlist, notifications)
@@ -314,7 +315,7 @@ func New(opts Options) *Server {
 	// Set optional repositories for bulk delete operations
 	schedulingService.SetWaitlistRepo(waitlistRepo)
 	schedulingService.SetNotificationRepo(classNotificationRepo)
-	schedulingService.SetCreditsRepo(userCreditsRepo)
+	schedulingService.SetBookingRepo(bookingRepo)
 
 	// Phase 4 service (documents, credits, waitlist, notifications)
 	phase4Service := service.NewPhase4Service(
@@ -324,8 +325,7 @@ func New(opts Options) *Server {
 		userCreditsRepo,
 		waitlistRepo,
 		classNotificationRepo,
-		reservationRepo,
-		classSessionRepo,
+		bookingRepo,
 		orgRepo,
 		auditLogRepo,
 	)

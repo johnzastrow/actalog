@@ -407,7 +407,7 @@ async function fetchSession() {
     await fetchRoster()
   } catch (err) {
     console.error('Failed to fetch session:', err)
-    error.value = err.response?.data?.error || 'Failed to load session details'
+    error.value = err.response?.data?.message || 'Failed to load session details'
   } finally {
     loading.value = false
   }
@@ -467,7 +467,7 @@ async function makeReservation() {
     close()
   } catch (err) {
     console.error('Failed to make reservation:', err)
-    error.value = err.response?.data?.error || 'Failed to make reservation'
+    error.value = err.response?.data?.message || 'Failed to make reservation'
   } finally {
     loading.value = false
   }
@@ -485,7 +485,7 @@ async function cancelReservation() {
     close()
   } catch (err) {
     console.error('Failed to cancel reservation:', err)
-    error.value = err.response?.data?.error || 'Failed to cancel reservation'
+    error.value = err.response?.data?.message || 'Failed to cancel reservation'
   } finally {
     loading.value = false
   }
