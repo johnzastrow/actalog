@@ -144,3 +144,25 @@
 .v-btn--size-default:not(.v-btn--icon) { padding-inline: 16px; }
 .v-btn--size-large:not(.v-btn--icon)   { padding-inline: 20px; }
 .v-btn--size-x-large:not(.v-btn--icon) { padding-inline: 24px; }
+
+/* ------------------------------------------------------------------ *
+ * 12. Field text padding. The unlayered `* { padding: 0 }` reset in main.css
+ *     beats Vuetify's layered styles, so typed text sat directly under the
+ *     floating label and the first line of textareas was cut off.
+ *     `revert-layer` hands the value back to Vuetify, which sets the right
+ *     padding for each density, variant and field type.
+ * ------------------------------------------------------------------ */
+.v-field__input {
+  padding-block: revert-layer;
+}
+
+/* ------------------------------------------------------------------ *
+ * 13. Placeholders. main.css forces placeholder opacity to 1 for contrast,
+ *     which also showed the placeholder behind the label of an empty field.
+ *     Hide it while the label rests inside the field, as Vuetify does. It
+ *     appears once the field is focused and the label has moved up.
+ * ------------------------------------------------------------------ */
+.v-field:not(.v-field--active):not(.v-field--no-label) input::placeholder,
+.v-field:not(.v-field--active):not(.v-field--no-label) textarea::placeholder {
+  opacity: 0;
+}
