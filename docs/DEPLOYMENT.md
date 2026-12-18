@@ -218,7 +218,89 @@ cd web && npm run build
 - **CORS**: Configurable allowed origins
 - **TLS/SSL**: Required in production
 
-⚠️ **Important**: Change `JWT_SECRET` before deploying to production!
+**Important**: Change `JWT_SECRET` before deploying to production! See
+[Production hardening](#production-hardening).
+
+## Production hardening
+
+ActaLog's defaults suit local development. Work through this list before
+exposing an instance to a network. `docker/docker-compose.hardened.yml` is a
+complete example that applies items 1 to 4 and 6.
+
+### 1. Do not expose the app port directly
+
+`SERVER_HOST` defaults to `0.0.0.0`, so the app listens on every interface. Put a
+reverse proxy (Caddy, nginx, Traefik) in front for TLS, and keep the app itself
+on loopback:
+
+- **Bridge networking (default):** publish the port as `127.0.0.1:8080:8080`, not
+  `8080:8080`. Leave `SERVER_HOST` alone; inside the container it must stay
+  `0.0.0.0` for the published port to work.
+- **`network_mode: host`, or no container:** set `SERVER_HOST=127.0.0.1`.
+
+Docker's published ports bypass host firewalls such as `ufw`, so do not rely on a
+firewall rule to hide `8080:8080`.
+
+### 2. Generate a strong `JWT_SECRET` and set `APP_ENV=production`
+
+Anyone who knows the signing secret can create a valid login token for any
+account. Replace the placeholder before the first start:
+
+```bash
+openssl rand -hex 32
+```
+
+With `APP_ENV=production` the app refuses to start when `JWT_SECRET` is missing.
+It does not detect a placeholder value, so check that yourself. Changing the
+secret signs everyone out of their current access token.
+
+### 3. Keep secrets out of the compose file
+
+Reference secrets by name and keep the values in a `.env` file beside the compose
+file. The `:?` form stops Compose when a value is missing:
+
+```yaml
+environment:
+  - JWT_SECRET=${JWT_SECRET:?required}
+  - DB_PASSWORD=${DB_PASSWORD:?required}
+```
+
+### 4. Restrict the `.env` file
+
+`.env` holds `JWT_SECRET`, database and SMTP credentials. The usual default mode
+lets every local account read it. Make it owner-only, and never commit it:
+
+```bash
+chmod 600 .env
+```
+
+### 5. Keep the database off the network
+
+- **Database on the same host:** set `bind-address = 127.0.0.1` for
+  MariaDB/MySQL, or `listen_addresses = 'localhost'` for PostgreSQL.
+- **Database in Compose:** remove the `ports:` entry from the database service.
+  The app reaches it over the Compose network. The MariaDB and PostgreSQL example
+  files publish the port for debugging only.
+
+### 6. Drop container privileges
+
+The image runs as a non-root user and needs no Linux capabilities:
+
+```yaml
+cap_drop:
+  - ALL
+security_opt:
+  - no-new-privileges:true
+```
+
+Apply this to the `actalog` service. Official database images change file
+ownership and user at startup, so they need some capabilities back.
+
+### 7. Close registration when you do not need it
+
+The first account created becomes the administrator, so create it before opening
+the site to others. `ALLOW_REGISTRATION` defaults to `true`; set it to `false`
+unless people should be able to sign themselves up.
 
 ## Contributing
 

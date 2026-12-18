@@ -4,7 +4,7 @@
 # ============================================================================
 # Stage 1: Build Frontend (Vue.js)
 # ============================================================================
-FROM node:24-alpine@sha256:a0b9bf06e4e6193cf7a0f58816cc935ff8c2a908f81e6f1a95432d679c54fbfd AS frontend-builder
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS frontend-builder
 
 WORKDIR /app/web
 
@@ -29,7 +29,7 @@ RUN npm run build
 # ============================================================================
 # Stage 2: Build Backend (Go)
 # ============================================================================
-FROM golang:1.26-alpine@sha256:8ac98ca534ac3f51e1f420a1dd2c15e74c75cfa0f23f3ad27eb5d7236c349a0c AS backend-builder
+FROM golang:1.26-alpine@sha256:4d2cf55d41880773be5cf6ad35fbdd53d3555d44e476a7892594482eac973bbe AS backend-builder
 
 # Install build dependencies
 RUN apk add --no-cache git gcc musl-dev sqlite-dev
@@ -62,10 +62,11 @@ RUN CGO_ENABLED=1 GOOS=linux GOTOOLCHAIN=auto go build -a -installsuffix cgo \
 # ============================================================================
 # Stage 3: Runtime Image
 # ============================================================================
-FROM alpine:latest@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
+FROM alpine:latest@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
-# Install runtime dependencies
-RUN apk add --no-cache \
+# Install runtime dependencies. Upgrade first: security fixes reach the Alpine
+# package repository before the base image is rebuilt.
+RUN apk upgrade --no-cache && apk add --no-cache \
     ca-certificates \
     sqlite \
     sqlite-libs \

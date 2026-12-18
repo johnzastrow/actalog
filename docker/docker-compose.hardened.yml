@@ -1,0 +1,52 @@
+# Hardened single-host Docker Compose example for ActaLog (SQLite).
+# See "Production hardening" in docs/DEPLOYMENT.md before using it.
+#
+# Usage, from this directory:
+#   1. Create a .env file holding JWT_SECRET, APP_URL and, if needed, SMTP_PASSWORD
+#   2. chmod 600 .env
+#   3. docker compose -f docker-compose.hardened.yml up -d
+#   4. Point a TLS reverse proxy at http://127.0.0.1:8080
+
+services:
+  actalog:
+    image: ghcr.io/johnzastrow/actalog:${TAG:-latest}
+    container_name: actalog
+    restart: unless-stopped
+    ports:
+      # Loopback only: reachable by the reverse proxy on this host, not the network
+      - "127.0.0.1:${PORT:-8080}:8080"
+    environment:
+      # ActaLog refuses to start without JWT_SECRET when APP_ENV is production
+      - APP_ENV=production
+      - JWT_SECRET=${JWT_SECRET:?generate one with openssl rand -hex 32}
+      - JWT_EXPIRATION=${JWT_EXPIRATION:-15m}
+      - APP_URL=${APP_URL:?set the public https URL}
+      - CORS_ORIGINS=${APP_URL}
+      # Set to true only while you want people to sign themselves up.
+      # The first account can always be created, and it becomes the admin.
+      - ALLOW_REGISTRATION=${ALLOW_REGISTRATION:-false}
+
+      - DB_DRIVER=sqlite3
+      - DB_NAME=/app/data/actalog.db
+
+      # Email (optional)
+      - EMAIL_ENABLED=${EMAIL_ENABLED:-false}
+      - EMAIL_FROM=${EMAIL_FROM:-}
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+    volumes:
+      - actalog-data:/app/data
+      - actalog-uploads:/app/uploads
+      - actalog-backups:/app/backups
+    # The image already runs as a non-root user and needs no Linux capabilities
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  actalog-data:
+  actalog-uploads:
+  actalog-backups:

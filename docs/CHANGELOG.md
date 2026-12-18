@@ -5,6 +5,29 @@ All notable changes to ActaLog will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.9] - 2026-12-17 — Dependency and security updates; hardening guide
+
+### Security
+- **Go 1.26.12** (was 1.26.8), in `go.mod` and the Docker build image. This fixes
+  12 standard library vulnerabilities that `govulncheck` reported as reachable.
+- Web dependency updates clear all critical and high `npm audit` advisories.
+- Newer Node, Go and Alpine base images in the Dockerfile. The runtime image now
+  also installs pending Alpine package fixes; the current base image still ships
+  a BusyBox affected by CVE-2026-124747.
+
+### Changed
+- Go: chi 5.5.0, mysql 1.11.0, jwt 5.4.0, pgx 5.13.0, go-sqlite3 1.14.55,
+  x/crypto 0.62.0, x/net 0.65.0.
+- Web: Vue 3.5.47, Pinia 4.1, Vue Router 5.7, Vite 8.4, and major updates to
+  vitest 5, jsdom 30, vite-plugin-pwa 2 and @vite-pwa/assets-generator 2.
+- GitHub Actions: setup-go 7.0.0, setup-node 7.0.0, setup-buildx-action 4.4.1.
+- Dependabot now updates vitest and its coverage plugin together. Separate pull
+  requests could never pass CI.
+
+### Added
+- Production hardening guide in `docs/DEPLOYMENT.md` and a matching
+  `docker/docker-compose.hardened.yml` (#253).
+
 ## [1.3.8] - 2026-10-02 — Health probe fix; Go 1.26 and security updates
 
 ### Fixed
