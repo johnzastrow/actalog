@@ -111,7 +111,7 @@ async function fetchReservations() {
     reservations.value = response.data.reservations || []
   } catch (err) {
     console.error('Failed to fetch reservations:', err)
-    error.value = err.response?.data?.error || 'Failed to fetch reservations'
+    error.value = err.response?.data?.message || 'Failed to fetch reservations'
   } finally {
     loading.value = false
   }
@@ -127,7 +127,7 @@ async function cancelReservation(res) {
     await fetchReservations()
   } catch (err) {
     console.error('Failed to cancel reservation:', err)
-    error.value = err.response?.data?.error || 'Failed to cancel reservation'
+    error.value = err.response?.data?.message || 'Failed to cancel reservation'
   } finally {
     loading.value = false
   }

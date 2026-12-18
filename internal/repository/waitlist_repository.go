@@ -2,6 +2,7 @@ package repository
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -17,95 +18,6 @@ type WaitlistRepository struct {
 // NewWaitlistRepository creates a new waitlist repository
 func NewWaitlistRepository(db *sql.DB) *WaitlistRepository {
 	return &WaitlistRepository{db: db}
-}
-
-// Create creates a new waitlist entry
-func (r *WaitlistRepository) Create(entry *domain.WaitlistEntry) error {
-	now := time.Now()
-	entry.CreatedAt = now
-	entry.UpdatedAt = now
-	if entry.JoinedAt.IsZero() {
-		entry.JoinedAt = now
-	}
-
-	// Get the next position for this session
-	var maxPosition int
-	posQuery := rebindQuery(`SELECT COALESCE(MAX(position), 0) FROM waitlist_entries WHERE session_id = ?`)
-	err := r.db.QueryRow(posQuery, entry.SessionID).Scan(&maxPosition)
-	if err != nil {
-		return fmt.Errorf("failed to get max position: %w", err)
-	}
-	entry.Position = maxPosition + 1
-
-	query := rebindQuery(`INSERT INTO waitlist_entries (session_id, user_id, position, status, joined_at, promoted_at, expired_at, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-
-	if currentDriver == "postgres" {
-		query += " RETURNING id"
-		return r.db.QueryRow(query,
-			entry.SessionID,
-			entry.UserID,
-			entry.Position,
-			entry.Status,
-			entry.JoinedAt,
-			entry.PromotedAt,
-			entry.ExpiredAt,
-			entry.CreatedAt,
-			entry.UpdatedAt,
-		).Scan(&entry.ID)
-	}
-
-	result, err := r.db.Exec(query,
-		entry.SessionID,
-		entry.UserID,
-		entry.Position,
-		entry.Status,
-		entry.JoinedAt,
-		entry.PromotedAt,
-		entry.ExpiredAt,
-		entry.CreatedAt,
-		entry.UpdatedAt,
-	)
-	if err != nil {
-		return err
-	}
-	id, err := result.LastInsertId()
-	if err != nil {
-		return err
-	}
-	entry.ID = id
-	return nil
-}
-
-// GetByID retrieves a waitlist entry by ID
-func (r *WaitlistRepository) GetByID(id int64) (*domain.WaitlistEntry, error) {
-	query := rebindQuery(`SELECT we.id, we.session_id, we.user_id, we.position, we.status, we.joined_at, we.promoted_at, we.expired_at, we.created_at, we.updated_at,
-		u.name as user_name, u.email as user_email, cs.name as session_name
-		FROM waitlist_entries we
-		JOIN users u ON we.user_id = u.id
-		JOIN class_sessions cs ON we.session_id = cs.id
-		WHERE we.id = ?`)
-
-	entry := &domain.WaitlistEntry{}
-	err := r.db.QueryRow(query, id).Scan(
-		&entry.ID,
-		&entry.SessionID,
-		&entry.UserID,
-		&entry.Position,
-		&entry.Status,
-		&entry.JoinedAt,
-		&entry.PromotedAt,
-		&entry.ExpiredAt,
-		&entry.CreatedAt,
-		&entry.UpdatedAt,
-		&entry.UserName,
-		&entry.UserEmail,
-		&entry.SessionName,
-	)
-	if err != nil {
-		return nil, err
-	}
-	return entry, nil
 }
 
 // GetBySessionID retrieves all waitlist entries for a session
@@ -148,16 +60,16 @@ func (r *WaitlistRepository) GetBySessionID(sessionID int64) ([]*domain.Waitlist
 	return entries, rows.Err()
 }
 
-// GetByUserID retrieves all waitlist entries for a user
+// GetByUserID retrieves the upcoming classes that a user is waiting for
 func (r *WaitlistRepository) GetByUserID(userID int64) ([]*domain.WaitlistEntry, error) {
 	query := rebindQuery(`SELECT we.id, we.session_id, we.user_id, we.position, we.status, we.joined_at, we.promoted_at, we.expired_at, we.created_at, we.updated_at,
 		cs.name as session_name
 		FROM waitlist_entries we
 		JOIN class_sessions cs ON we.session_id = cs.id
-		WHERE we.user_id = ? AND we.status = 'waiting'
+		WHERE we.user_id = ? AND we.status = 'waiting' AND cs.start_time > ?
 		ORDER BY cs.start_time`)
 
-	rows, err := r.db.Query(query, userID)
+	rows, err := r.db.Query(query, userID, time.Now().UTC())
 	if err != nil {
 		return nil, err
 	}
@@ -187,146 +99,16 @@ func (r *WaitlistRepository) GetByUserID(userID int64) ([]*domain.WaitlistEntry,
 	return entries, rows.Err()
 }
 
-// GetBySessionAndUser retrieves a waitlist entry for a specific session and user
-func (r *WaitlistRepository) GetBySessionAndUser(sessionID, userID int64) (*domain.WaitlistEntry, error) {
-	query := rebindQuery(`SELECT id, session_id, user_id, position, status, joined_at, promoted_at, expired_at, created_at, updated_at
-		FROM waitlist_entries WHERE session_id = ? AND user_id = ?`)
-
-	entry := &domain.WaitlistEntry{}
-	err := r.db.QueryRow(query, sessionID, userID).Scan(
-		&entry.ID,
-		&entry.SessionID,
-		&entry.UserID,
-		&entry.Position,
-		&entry.Status,
-		&entry.JoinedAt,
-		&entry.PromotedAt,
-		&entry.ExpiredAt,
-		&entry.CreatedAt,
-		&entry.UpdatedAt,
-	)
-	if err != nil {
-		return nil, err
-	}
-	return entry, nil
-}
-
-// GetNextInLine retrieves the first person waiting in line for a session
-func (r *WaitlistRepository) GetNextInLine(sessionID int64) (*domain.WaitlistEntry, error) {
-	query := rebindQuery(`SELECT we.id, we.session_id, we.user_id, we.position, we.status, we.joined_at, we.promoted_at, we.expired_at, we.created_at, we.updated_at,
-		u.name as user_name, u.email as user_email
-		FROM waitlist_entries we
-		JOIN users u ON we.user_id = u.id
-		WHERE we.session_id = ? AND we.status = 'waiting'
-		ORDER BY we.position
-		LIMIT 1`)
-
-	entry := &domain.WaitlistEntry{}
-	err := r.db.QueryRow(query, sessionID).Scan(
-		&entry.ID,
-		&entry.SessionID,
-		&entry.UserID,
-		&entry.Position,
-		&entry.Status,
-		&entry.JoinedAt,
-		&entry.PromotedAt,
-		&entry.ExpiredAt,
-		&entry.CreatedAt,
-		&entry.UpdatedAt,
-		&entry.UserName,
-		&entry.UserEmail,
-	)
-	if err != nil {
-		return nil, err
-	}
-	return entry, nil
-}
-
 // GetPosition returns the position of a user on a session's waitlist
 func (r *WaitlistRepository) GetPosition(sessionID, userID int64) (int, error) {
 	query := rebindQuery(`SELECT position FROM waitlist_entries WHERE session_id = ? AND user_id = ? AND status = 'waiting'`)
 
 	var position int
 	err := r.db.QueryRow(query, sessionID, userID).Scan(&position)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, domain.ErrWaitlistEntryNotFound
+	}
 	return position, err
-}
-
-// Promote marks a waitlist entry as promoted (given a spot)
-func (r *WaitlistRepository) Promote(id int64) error {
-	now := time.Now()
-
-	query := rebindQuery(`UPDATE waitlist_entries SET status = 'promoted', promoted_at = ?, updated_at = ? WHERE id = ?`)
-
-	_, err := r.db.Exec(query, now, now, id)
-	return err
-}
-
-// Cancel cancels a waitlist entry
-func (r *WaitlistRepository) Cancel(id int64) error {
-	now := time.Now()
-
-	query := rebindQuery(`UPDATE waitlist_entries SET status = 'cancelled', updated_at = ? WHERE id = ?`)
-
-	_, err := r.db.Exec(query, now, id)
-	return err
-}
-
-// ExpireOldEntries expires all waitlist entries for sessions that have ended
-func (r *WaitlistRepository) ExpireOldEntries() (int, error) {
-	now := time.Now()
-
-	query := rebindQuery(`UPDATE waitlist_entries SET status = 'expired', expired_at = ?, updated_at = ?
-		WHERE status = 'waiting' AND session_id IN (
-			SELECT id FROM class_sessions WHERE start_time < ?
-		)`)
-
-	result, err := r.db.Exec(query, now, now, now)
-	if err != nil {
-		return 0, err
-	}
-	count, err := result.RowsAffected()
-	return int(count), err
-}
-
-// ReorderPositions reorders positions after a cancellation or promotion
-func (r *WaitlistRepository) ReorderPositions(sessionID int64) error {
-	// Get all waiting entries ordered by position
-	query := rebindQuery(`SELECT id FROM waitlist_entries WHERE session_id = ? AND status = 'waiting' ORDER BY position`)
-
-	rows, err := r.db.Query(query, sessionID)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-
-	// Update positions sequentially
-	now := time.Now()
-	updateQuery := rebindQuery(`UPDATE waitlist_entries SET position = ?, updated_at = ? WHERE id = ?`)
-	for i, id := range ids {
-		if _, err := r.db.Exec(updateQuery, i+1, now, id); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// Delete deletes a waitlist entry
-func (r *WaitlistRepository) Delete(id int64) error {
-	query := rebindQuery(`DELETE FROM waitlist_entries WHERE id = ?`)
-	_, err := r.db.Exec(query, id)
-	return err
 }
 
 // DeleteBySessionIDs deletes all waitlist entries for the given sessions

@@ -186,7 +186,7 @@ async function fetchData() {
     ])
   } catch (err) {
     console.error('Failed to fetch data:', err)
-    error.value = err.response?.data?.error || 'Failed to fetch data'
+    error.value = err.response?.data?.message || 'Failed to fetch data'
   } finally {
     loading.value = false
   }
@@ -226,7 +226,7 @@ async function leaveWaitlist(entry) {
     await fetchWaitlistEntries()
   } catch (err) {
     console.error('Failed to leave waitlist:', err)
-    error.value = err.response?.data?.error || 'Failed to leave waitlist'
+    error.value = err.response?.data?.message || 'Failed to leave waitlist'
   } finally {
     loading.value = false
   }

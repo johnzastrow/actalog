@@ -186,7 +186,7 @@ describe('ScheduleView', () => {
 
     it('handles fetch error gracefully', async () => {
       axios.get.mockRejectedValueOnce({
-        response: { data: { error: 'Failed to fetch organizations' } }
+        response: { data: { message: 'Failed to fetch organizations' } }
       })
 
       createWrapper()
@@ -247,7 +247,7 @@ describe('ScheduleView', () => {
       await flushPromises()
 
       axios.post.mockRejectedValueOnce({
-        response: { data: { error: 'Session is full' } }
+        response: { data: { message: 'Session is full' } }
       })
 
       const vm = wrapper.vm

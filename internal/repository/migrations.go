@@ -3534,6 +3534,27 @@ var migrations = []Migration{
 			return err
 		},
 	},
+	{
+		Version:     "0.37.0",
+		Description: "Record which class credit a reservation spent",
+		Up: func(db *sql.DB, driver string) error {
+			exists, err := columnExists(db, driver, "reservations", "credit_id")
+			if err != nil {
+				return fmt.Errorf("failed to check reservations.credit_id: %w", err)
+			}
+			if exists {
+				return nil
+			}
+			if _, err := db.Exec(`ALTER TABLE reservations ADD COLUMN credit_id BIGINT NULL`); err != nil {
+				return fmt.Errorf("failed to add reservations.credit_id: %w", err)
+			}
+			return nil
+		},
+		Down: func(db *sql.DB, driver string) error {
+			_, err := db.Exec(`ALTER TABLE reservations DROP COLUMN credit_id`)
+			return err
+		},
+	},
 }
 
 // truncateMigrationStmt returns the first n bytes of s (UTF-8 safe) for error messages.

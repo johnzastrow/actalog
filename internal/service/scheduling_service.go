@@ -14,13 +14,13 @@ var (
 	ErrGymLocationNotFound     = errors.New("gym location not found")
 	ErrClassTemplateNotFound   = errors.New("class template not found")
 	ErrScheduleSlotNotFound    = errors.New("schedule slot not found")
-	ErrClassSessionNotFound    = errors.New("class session not found")
-	ErrReservationNotFound     = errors.New("reservation not found")
+	ErrClassSessionNotFound    = domain.ErrClassSessionNotFound
+	ErrReservationNotFound     = domain.ErrReservationNotFound
 	ErrCoachAssignmentNotFound = errors.New("coach assignment not found")
-	ErrSessionFull             = errors.New("session is full")
-	ErrAlreadyReserved         = errors.New("user already has a reservation for this session")
-	ErrCannotCancelReservation = errors.New("cannot cancel this reservation")
-	ErrSessionNotActive        = errors.New("session is not in an active state")
+	ErrSessionFull             = domain.ErrSessionFull
+	ErrAlreadyReserved         = domain.ErrAlreadyReserved
+	ErrCannotCancelReservation = domain.ErrCannotCancelReservation
+	ErrSessionNotActive        = domain.ErrSessionNotActive
 	ErrNotAuthorized           = errors.New("not authorized to perform this action")
 	ErrInvalidDayOfWeek        = errors.New("day of week must be 0-6")
 	ErrInvalidTimeFormat       = errors.New("time must be in HH:MM format")
@@ -45,7 +45,7 @@ type SchedulingService struct {
 	// Optional repositories for bulk operations (set via setters)
 	waitlistRepo     domain.WaitlistRepository
 	notificationRepo domain.ClassNotificationRepository
-	creditsRepo      domain.UserClassCreditsRepository
+	bookingRepo      domain.BookingRepository
 }
 
 func NewSchedulingService(
@@ -352,9 +352,9 @@ func (s *SchedulingService) SetNotificationRepo(repo domain.ClassNotificationRep
 	s.notificationRepo = repo
 }
 
-// SetCreditsRepo sets the credits repository (optional, for bulk operations)
-func (s *SchedulingService) SetCreditsRepo(repo domain.UserClassCreditsRepository) {
-	s.creditsRepo = repo
+// SetBookingRepo sets the booking repository
+func (s *SchedulingService) SetBookingRepo(repo domain.BookingRepository) {
+	s.bookingRepo = repo
 }
 
 // DeleteTemplateWithMode deletes a template with the specified delete mode
@@ -401,70 +401,10 @@ func (s *SchedulingService) DeleteTemplateWithMode(adminUserID, templateID int64
 	}
 
 	if len(sessionIDs) > 0 {
-		// Get sessions with details for notifications
-		sessions, err := s.sessionRepo.GetByIDs(sessionIDs)
+		// Give credits back and tell members who were booked
+		result.NotificationsSent, result.CreditsRefunded, err = s.bookingRepo.ReleaseSessions(sessionIDs)
 		if err != nil {
-			return nil, fmt.Errorf("failed to get session details: %w", err)
-		}
-
-		// Get reservations for notifications and credit refunds
-		reservations, err := s.reservationRepo.GetBySessionIDs(sessionIDs)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get reservations: %w", err)
-		}
-
-		// Create session lookup map for notifications
-		sessionMap := make(map[int64]*domain.ClassSession)
-		for _, sess := range sessions {
-			sessionMap[sess.ID] = sess
-		}
-
-		// Process each reservation: send notification and refund if needed
-		for _, res := range reservations {
-			// Skip cancelled reservations
-			if res.Status == domain.ReservationStatusCancelled {
-				continue
-			}
-
-			sess := sessionMap[res.SessionID]
-			if sess == nil {
-				continue
-			}
-
-			// Create cancellation notification if notification repo is set
-			if s.notificationRepo != nil {
-				locationName := ""
-				if sess.LocationName != nil {
-					locationName = *sess.LocationName
-				}
-				notification := &domain.ClassNotification{
-					UserID:           res.UserID,
-					SessionID:        &res.SessionID,
-					ReservationID:    &res.ID,
-					NotificationType: domain.NotificationTypeClassCancelled,
-					Status:           domain.NotificationStatusPending,
-					ScheduledFor:     time.Now(),
-				}
-				if err := s.notificationRepo.Create(notification); err == nil {
-					result.NotificationsSent++
-				}
-				// Log the details for later email processing
-				s.logAudit(adminUserID, &res.UserID, domain.EventClassSessionCancelled, map[string]interface{}{
-					"session_id":    res.SessionID,
-					"session_name":  sess.Name,
-					"session_time":  sess.StartTime.Format(time.RFC3339),
-					"location":      locationName,
-					"user_id":       res.UserID,
-					"reason":        "Class deleted",
-				})
-			}
-
-			// Refund credit for unconfirmed reservations (status = reserved, not checked_in or attended)
-			if res.Status == domain.ReservationStatusReserved && s.creditsRepo != nil {
-				if err := s.creditsRepo.RefundCredit(res.UserID, template.OrganizationID); err == nil {
-					result.CreditsRefunded++
-				}
-			}
+			return nil, fmt.Errorf("failed to release reservations: %w", err)
 		}
 
 		// Delete related data in proper order
@@ -791,6 +731,13 @@ func (s *SchedulingService) UpdateSession(adminUserID int64, session *domain.Cla
 		return fmt.Errorf("failed to update class session: %w", err)
 	}
 
+	// A higher capacity makes room for members on the waitlist
+	promoted, err := s.bookingRepo.FillFromWaitlist(session.ID)
+	if err != nil {
+		return fmt.Errorf("failed to fill places from the waitlist: %w", err)
+	}
+	s.auditPromotions(promoted)
+
 	// Audit log
 	s.logAudit(adminUserID, nil, domain.EventClassSessionUpdated, map[string]interface{}{
 		"session_id":   session.ID,
@@ -800,7 +747,7 @@ func (s *SchedulingService) UpdateSession(adminUserID int64, session *domain.Cla
 	return nil
 }
 
-// CancelSession cancels a session with reason
+// CancelSession cancels a session with its bookings and waitlist, and tells the members
 func (s *SchedulingService) CancelSession(adminUserID int64, sessionID int64, reason string) error {
 	session, err := s.sessionRepo.GetByID(sessionID)
 	if err != nil {
@@ -810,19 +757,17 @@ func (s *SchedulingService) CancelSession(adminUserID int64, sessionID int64, re
 		return ErrClassSessionNotFound
 	}
 
-	if session.Status != domain.SessionStatusScheduled && session.Status != domain.SessionStatusInProgress {
-		return ErrSessionNotActive
-	}
-
-	if err := s.sessionRepo.Cancel(sessionID, reason); err != nil {
-		return fmt.Errorf("failed to cancel class session: %w", err)
+	notified, err := s.bookingRepo.CancelSession(sessionID, reason)
+	if err != nil {
+		return err
 	}
 
 	// Audit log
 	s.logAudit(adminUserID, nil, domain.EventClassSessionCancelled, map[string]interface{}{
-		"session_id":   sessionID,
-		"session_name": session.Name,
-		"reason":       reason,
+		"session_id":       sessionID,
+		"session_name":     session.Name,
+		"reason":           reason,
+		"members_notified": notified,
 	})
 
 	return nil
@@ -836,6 +781,10 @@ func (s *SchedulingService) CompleteSession(adminUserID int64, sessionID int64) 
 	}
 	if session == nil {
 		return ErrClassSessionNotFound
+	}
+
+	if session.Status != domain.SessionStatusScheduled && session.Status != domain.SessionStatusInProgress {
+		return ErrSessionNotActive
 	}
 
 	if err := s.sessionRepo.Complete(sessionID); err != nil {
@@ -1033,94 +982,43 @@ func (s *SchedulingService) GetSessionCoaches(sessionID int64) ([]*domain.Sessio
 
 // CreateReservation creates a new reservation for a user
 func (s *SchedulingService) CreateReservation(userID int64, sessionID int64) (*domain.Reservation, error) {
-	// Get session
-	session, err := s.sessionRepo.GetByID(sessionID)
+	reservation, err := s.bookingRepo.Book(sessionID, userID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get session: %w", err)
-	}
-	if session == nil {
-		return nil, ErrClassSessionNotFound
-	}
-
-	// Check if session is active
-	if session.Status != domain.SessionStatusScheduled {
-		return nil, ErrSessionNotActive
-	}
-
-	// Check if user already has a reservation
-	existing, err := s.reservationRepo.GetBySessionAndUser(sessionID, userID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to check existing reservation: %w", err)
-	}
-	if existing != nil && existing.Status != domain.ReservationStatusCancelled {
-		return nil, ErrAlreadyReserved
-	}
-
-	// Check capacity
-	count, err := s.reservationRepo.CountActiveForSession(sessionID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to count reservations: %w", err)
-	}
-	if count >= session.Capacity {
-		return nil, ErrSessionFull
-	}
-
-	var reservation *domain.Reservation
-
-	// If there's a cancelled reservation, reactivate it instead of creating a new one
-	if existing != nil && existing.Status == domain.ReservationStatusCancelled {
-		if err := s.reservationRepo.UpdateStatus(existing.ID, domain.ReservationStatusReserved); err != nil {
-			return nil, fmt.Errorf("failed to reactivate reservation: %w", err)
-		}
-		existing.Status = domain.ReservationStatusReserved
-		reservation = existing
-	} else {
-		reservation = &domain.Reservation{
-			SessionID: sessionID,
-			UserID:    userID,
-			Status:    domain.ReservationStatusReserved,
-		}
-
-		if err := s.reservationRepo.Create(reservation); err != nil {
-			return nil, fmt.Errorf("failed to create reservation: %w", err)
-		}
+		return nil, err
 	}
 
 	// Audit log
 	s.logAudit(userID, nil, domain.EventReservationCreated, map[string]interface{}{
 		"reservation_id": reservation.ID,
 		"session_id":     sessionID,
-		"session_name":   session.Name,
 	})
 
 	return reservation, nil
 }
 
-// CancelReservation cancels a user's reservation
+// auditPromotions records members who moved up from the waitlist
+func (s *SchedulingService) auditPromotions(promoted []*domain.Reservation) {
+	for _, reservation := range promoted {
+		s.logAudit(reservation.UserID, nil, domain.EventWaitlistPromoted, map[string]interface{}{
+			"reservation_id": reservation.ID,
+			"session_id":     reservation.SessionID,
+		})
+	}
+}
+
+// CancelReservation cancels a user's reservation and gives the place to the next in line
 func (s *SchedulingService) CancelReservation(userID int64, sessionID int64, reason string) error {
-	reservation, err := s.reservationRepo.GetBySessionAndUser(sessionID, userID)
+	promoted, err := s.bookingRepo.CancelBooking(sessionID, userID, reason)
 	if err != nil {
-		return fmt.Errorf("failed to get reservation: %w", err)
-	}
-	if reservation == nil {
-		return ErrReservationNotFound
-	}
-
-	// Can only cancel if reserved or checked_in
-	if reservation.Status != domain.ReservationStatusReserved && reservation.Status != domain.ReservationStatusCheckedIn {
-		return ErrCannotCancelReservation
-	}
-
-	if err := s.reservationRepo.Cancel(reservation.ID, reason); err != nil {
-		return fmt.Errorf("failed to cancel reservation: %w", err)
+		return err
 	}
 
 	// Audit log
 	s.logAudit(userID, nil, domain.EventReservationCancelled, map[string]interface{}{
-		"reservation_id": reservation.ID,
-		"session_id":     sessionID,
-		"reason":         reason,
+		"session_id": sessionID,
+		"reason":     reason,
 	})
+	s.auditPromotions(promoted)
 
 	return nil
 }

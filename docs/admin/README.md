@@ -620,7 +620,7 @@ Individual occurrences of a class. Each session has:
 **Session actions:**
 - View roster and check-in status
 - Add/remove coaches
-- Cancel individual sessions
+- Cancel individual sessions. This also cancels the reservations and the waitlist, gives credits back and notifies the members
 
 ### Coach Assignments
 
@@ -647,7 +647,7 @@ Documents are gym-defined forms that athletes must complete before attending cla
 
 ### Waitlist Management
 
-When a class is at capacity, athletes can join the waitlist. If a reservation is cancelled, the first waitlisted athlete is automatically promoted and notified.
+When a class is at capacity, athletes can join the waitlist. If a reservation is cancelled, the first waitlisted athlete automatically gets the place and a message on their Notifications page. See [SCHEDULING.md](../SCHEDULING.md) for how waitlists and credits work.
 
 ---
 

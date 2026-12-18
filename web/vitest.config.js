@@ -16,6 +16,8 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html'],
+      // Floor: CI fails when fewer lines than this are covered
+      thresholds: { lines: 50 },
       reportsDirectory: './coverage',
       include: ['src/**/*.{js,vue}'],
       exclude: [

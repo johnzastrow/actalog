@@ -2,6 +2,7 @@ package repository
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -85,6 +86,9 @@ func (r *DocumentRepository) GetByID(id int64) (*domain.Document, error) {
 		&document.CreatedAt,
 		&document.UpdatedAt,
 	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -281,6 +285,9 @@ func (r *UserDocumentRepository) GetByID(id int64) (*domain.UserDocument, error)
 		&userDoc.VerifiedByName,
 		&userDoc.VerifiedByEmail,
 	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -430,28 +437,18 @@ func (r *UserDocumentRepository) GetPendingByUserAndOrganization(userID, orgID i
 
 // GetExpiringSoon retrieves documents expiring within daysAhead days
 func (r *UserDocumentRepository) GetExpiringSoon(daysAhead int) ([]*domain.UserDocument, error) {
-	expirationDate := time.Now().AddDate(0, 0, daysAhead)
+	now := time.Now().UTC()
+	expirationDate := now.AddDate(0, 0, daysAhead)
 
-	var query string
-	if currentDriver == "postgres" {
-		query = rebindQuery(`SELECT ud.id, ud.user_id, ud.document_id, ud.status, ud.completed_at, ud.expires_at, ud.verified_by_user_id, ud.notes, ud.created_at, ud.updated_at,
+	query := rebindQuery(`SELECT ud.id, ud.user_id, ud.document_id, ud.status, ud.completed_at, ud.expires_at, ud.verified_by_user_id, ud.notes, ud.created_at, ud.updated_at,
 			d.name as document_name, d.document_type, u.name as user_name, u.email as user_email
 			FROM user_documents ud
 			JOIN documents d ON ud.document_id = d.id
 			JOIN users u ON ud.user_id = u.id
-			WHERE ud.status = 'completed' AND ud.expires_at IS NOT NULL AND ud.expires_at <= ? AND ud.expires_at > NOW()
+			WHERE ud.status = 'completed' AND ud.expires_at IS NOT NULL AND ud.expires_at <= ? AND ud.expires_at > ?
 			ORDER BY ud.expires_at`)
-	} else {
-		query = rebindQuery(`SELECT ud.id, ud.user_id, ud.document_id, ud.status, ud.completed_at, ud.expires_at, ud.verified_by_user_id, ud.notes, ud.created_at, ud.updated_at,
-			d.name as document_name, d.document_type, u.name as user_name, u.email as user_email
-			FROM user_documents ud
-			JOIN documents d ON ud.document_id = d.id
-			JOIN users u ON ud.user_id = u.id
-			WHERE ud.status = 'completed' AND ud.expires_at IS NOT NULL AND ud.expires_at <= ? AND ud.expires_at > datetime('now')
-			ORDER BY ud.expires_at`)
-	}
 
-	rows, err := r.db.Query(query, expirationDate)
+	rows, err := r.db.Query(query, expirationDate, now)
 	if err != nil {
 		return nil, err
 	}

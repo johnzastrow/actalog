@@ -147,7 +147,16 @@ If using a credit-based booking system:
 - Navigate to Admin → Class Packages
 - Create packages (e.g., "10 Class Pack", "Unlimited Monthly")
 - Users purchase packages to get credits
-- Credits are consumed when booking sessions
+- Booking a session, or getting a place from the waitlist, spends one credit, from the balance that expires first
+- Members without credits can still book; a credit is spent only if there is one
+- The credit comes back if the member cancels before the class starts (and was not checked in), or if the gym cancels the class
+
+## Waitlist
+
+- Members can join the waitlist once a class is full
+- When a place opens up (a cancellation or a higher capacity), the first in line gets it automatically, until the class starts
+- They see a message on their Notifications page. No email is sent
+- Cancelling a class also cancels its reservations and waitlist, and notifies those members the same way
 
 ## Verifying Scheduling Status
 

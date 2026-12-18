@@ -78,6 +78,10 @@ func (h *Phase4Handler) CreateDocument(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.phase4Service.CreateDocument(userID, doc); err != nil {
+		if err == service.ErrOrganizationNotFound {
+			respondError(w, http.StatusNotFound, "Gym not found")
+			return
+		}
 		h.logger.Error("Failed to create document: %v", err)
 		respondError(w, http.StatusInternalServerError, "Failed to create document")
 		return
@@ -412,6 +416,10 @@ func (h *Phase4Handler) CreateClassPackage(w http.ResponseWriter, r *http.Reques
 	}
 
 	if err := h.phase4Service.CreatePackage(userID, pkg); err != nil {
+		if err == service.ErrOrganizationNotFound {
+			respondError(w, http.StatusNotFound, "Gym not found")
+			return
+		}
 		h.logger.Error("Failed to create class package: %v", err)
 		respondError(w, http.StatusInternalServerError, "Failed to create class package")
 		return
@@ -602,6 +610,10 @@ func (h *Phase4Handler) PurchaseCredits(w http.ResponseWriter, r *http.Request) 
 			respondError(w, http.StatusNotFound, "Class package not found")
 			return
 		}
+		if err == service.ErrInvalidCredits {
+			respondError(w, http.StatusBadRequest, "Credits must be positive")
+			return
+		}
 		h.logger.Error("Failed to purchase credits: %v", err)
 		respondError(w, http.StatusInternalServerError, "Failed to purchase credits")
 		return
@@ -699,6 +711,22 @@ func (h *Phase4Handler) JoinWaitlist(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if err == service.ErrAlreadyOnWaitlist {
 			respondError(w, http.StatusConflict, "Already on waitlist")
+			return
+		}
+		if err == service.ErrClassSessionNotFound {
+			respondError(w, http.StatusNotFound, "Session not found")
+			return
+		}
+		if err == service.ErrSessionNotActive {
+			respondError(w, http.StatusBadRequest, "This class has no waitlist because it was cancelled or has started")
+			return
+		}
+		if err == service.ErrAlreadyReserved {
+			respondError(w, http.StatusConflict, "You already have a reservation for this session")
+			return
+		}
+		if err == service.ErrSessionHasPlaces {
+			respondError(w, http.StatusConflict, "This class has a free place, so you can reserve it")
 			return
 		}
 		h.logger.Error("Failed to join waitlist: %v", err)

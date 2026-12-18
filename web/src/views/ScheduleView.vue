@@ -220,7 +220,7 @@ async function fetchSessions() {
     sessions.value = response.data.sessions || []
   } catch (err) {
     console.error('Failed to fetch sessions:', err)
-    error.value = err.response?.data?.error || 'Failed to fetch sessions'
+    error.value = err.response?.data?.message || 'Failed to fetch sessions'
   } finally {
     loading.value = false
   }
@@ -236,7 +236,7 @@ async function makeReservation(session) {
     await fetchSessions()
   } catch (err) {
     console.error('Failed to make reservation:', err)
-    error.value = err.response?.data?.error || 'Failed to make reservation'
+    error.value = err.response?.data?.message || 'Failed to make reservation'
   } finally {
     loading.value = false
   }
@@ -249,10 +249,10 @@ async function cancelReservation(session) {
   try {
     await axios.delete(`/api/sessions/${session.id}/reserve`)
     successMessage.value = `Reservation cancelled for ${session.name}`
-    await fetchSessions()
+    await Promise.all([fetchSessions(), fetchUserWaitlist()])
   } catch (err) {
     console.error('Failed to cancel reservation:', err)
-    error.value = err.response?.data?.error || 'Failed to cancel reservation'
+    error.value = err.response?.data?.message || 'Failed to cancel reservation'
   } finally {
     loading.value = false
   }
@@ -269,7 +269,7 @@ async function joinWaitlist(session) {
     await fetchSessions()
   } catch (err) {
     console.error('Failed to join waitlist:', err)
-    error.value = err.response?.data?.error || 'Failed to join waitlist'
+    error.value = err.response?.data?.message || 'Failed to join waitlist'
   } finally {
     loading.value = false
   }
@@ -286,7 +286,7 @@ async function leaveWaitlist(session) {
     await fetchSessions()
   } catch (err) {
     console.error('Failed to leave waitlist:', err)
-    error.value = err.response?.data?.error || 'Failed to leave waitlist'
+    error.value = err.response?.data?.message || 'Failed to leave waitlist'
   } finally {
     loading.value = false
   }

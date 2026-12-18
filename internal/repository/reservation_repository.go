@@ -18,50 +18,6 @@ func NewReservationRepository(db *sql.DB) *ReservationRepository {
 	return &ReservationRepository{db: db}
 }
 
-// Create creates a new reservation
-func (r *ReservationRepository) Create(reservation *domain.Reservation) error {
-	reservation.ReservedAt = time.Now()
-	reservation.CreatedAt = time.Now()
-	reservation.UpdatedAt = time.Now()
-
-	query := rebindQuery(`
-		INSERT INTO reservations (session_id, user_id, status, reserved_at, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`)
-
-	if currentDriver == "postgres" {
-		query += " RETURNING id"
-		return r.db.QueryRow(query,
-			reservation.SessionID,
-			reservation.UserID,
-			reservation.Status,
-			reservation.ReservedAt,
-			reservation.CreatedAt,
-			reservation.UpdatedAt,
-		).Scan(&reservation.ID)
-	}
-
-	result, err := r.db.Exec(query,
-		reservation.SessionID,
-		reservation.UserID,
-		reservation.Status,
-		reservation.ReservedAt,
-		reservation.CreatedAt,
-		reservation.UpdatedAt,
-	)
-	if err != nil {
-		return fmt.Errorf("failed to create reservation: %w", err)
-	}
-
-	id, err := result.LastInsertId()
-	if err != nil {
-		return fmt.Errorf("failed to get reservation ID: %w", err)
-	}
-
-	reservation.ID = id
-	return nil
-}
-
 // GetByID retrieves a reservation by ID
 func (r *ReservationRepository) GetByID(id int64) (*domain.Reservation, error) {
 	query := rebindQuery(`
@@ -220,7 +176,7 @@ func (r *ReservationRepository) GetUpcomingByUserID(userID int64) ([]*domain.Res
 		ORDER BY cs.start_time ASC
 	`)
 
-	rows, err := r.db.Query(query, userID, time.Now())
+	rows, err := r.db.Query(query, userID, time.Now().UTC())
 	if err != nil {
 		return nil, fmt.Errorf("failed to list upcoming user reservations: %w", err)
 	}
@@ -282,52 +238,6 @@ func (r *ReservationRepository) GetBySessionAndUser(sessionID, userID int64) (*d
 	return reservation, nil
 }
 
-// Update updates a reservation
-func (r *ReservationRepository) Update(reservation *domain.Reservation) error {
-	reservation.UpdatedAt = time.Now()
-
-	query := rebindQuery(`
-		UPDATE reservations
-		SET status = ?, checked_in_at = ?, checked_in_by_user_id = ?,
-		    cancelled_at = ?, cancelled_reason = ?, no_show_marked_at = ?,
-		    user_workout_id = ?, updated_at = ?
-		WHERE id = ?
-	`)
-
-	_, err := r.db.Exec(query,
-		reservation.Status,
-		reservation.CheckedInAt,
-		reservation.CheckedInByUserID,
-		reservation.CancelledAt,
-		reservation.CancelledReason,
-		reservation.NoShowMarkedAt,
-		reservation.UserWorkoutID,
-		reservation.UpdatedAt,
-		reservation.ID,
-	)
-	if err != nil {
-		return fmt.Errorf("failed to update reservation: %w", err)
-	}
-
-	return nil
-}
-
-// UpdateStatus updates only the status of a reservation
-func (r *ReservationRepository) UpdateStatus(id int64, status string) error {
-	query := rebindQuery(`
-		UPDATE reservations
-		SET status = ?, updated_at = ?
-		WHERE id = ?
-	`)
-
-	_, err := r.db.Exec(query, status, time.Now(), id)
-	if err != nil {
-		return fmt.Errorf("failed to update reservation status: %w", err)
-	}
-
-	return nil
-}
-
 // CheckIn marks a reservation as checked in
 func (r *ReservationRepository) CheckIn(id int64, checkedInByUserID int64) error {
 	now := time.Now()
@@ -340,23 +250,6 @@ func (r *ReservationRepository) CheckIn(id int64, checkedInByUserID int64) error
 	_, err := r.db.Exec(query, domain.ReservationStatusCheckedIn, now, checkedInByUserID, now, id)
 	if err != nil {
 		return fmt.Errorf("failed to check in reservation: %w", err)
-	}
-
-	return nil
-}
-
-// Cancel cancels a reservation with reason
-func (r *ReservationRepository) Cancel(id int64, reason string) error {
-	now := time.Now()
-	query := rebindQuery(`
-		UPDATE reservations
-		SET status = ?, cancelled_at = ?, cancelled_reason = ?, updated_at = ?
-		WHERE id = ?
-	`)
-
-	_, err := r.db.Exec(query, domain.ReservationStatusCancelled, now, reason, now, id)
-	if err != nil {
-		return fmt.Errorf("failed to cancel reservation: %w", err)
 	}
 
 	return nil
@@ -394,18 +287,6 @@ func (r *ReservationRepository) MarkAttended(id int64, userWorkoutID int64) erro
 	}
 
 	return nil
-}
-
-// CountActiveForSession counts active reservations for a session
-func (r *ReservationRepository) CountActiveForSession(sessionID int64) (int, error) {
-	query := rebindQuery(`
-		SELECT COUNT(*) FROM reservations
-		WHERE session_id = ? AND status IN ('reserved', 'checked_in', 'attended')
-	`)
-
-	var count int
-	err := r.db.QueryRow(query, sessionID).Scan(&count)
-	return count, err
 }
 
 func (r *ReservationRepository) scanReservations(rows *sql.Rows) ([]*domain.Reservation, error) {

@@ -248,7 +248,6 @@ type ClassSessionRepository interface {
 	GetAllUpcoming(limit int) ([]*ClassSession, error)
 	Update(session *ClassSession) error
 	UpdateStatus(id int64, status string) error
-	Cancel(id int64, reason string) error
 	Complete(id int64) error
 	GetReservationCount(sessionID int64) (int, error)
 	ExistsByTemplateAndStartTime(templateID int64, startTime time.Time) (bool, error)
@@ -281,20 +280,15 @@ type TemplateCoachRepository interface {
 
 // ReservationRepository defines the interface for reservation data access
 type ReservationRepository interface {
-	Create(reservation *Reservation) error
 	GetByID(id int64) (*Reservation, error)
 	GetBySessionID(sessionID int64) ([]*Reservation, error)
 	GetBySessionIDWithStatus(sessionID int64, statuses []string) ([]*Reservation, error)
 	GetByUserID(userID int64, limit, offset int) ([]*ReservationWithSession, error)
 	GetUpcomingByUserID(userID int64) ([]*ReservationWithSession, error)
 	GetBySessionAndUser(sessionID, userID int64) (*Reservation, error)
-	Update(reservation *Reservation) error
-	UpdateStatus(id int64, status string) error
 	CheckIn(id int64, checkedInByUserID int64) error
-	Cancel(id int64, reason string) error
 	MarkNoShow(id int64) error
 	MarkAttended(id int64, userWorkoutID int64) error
-	CountActiveForSession(sessionID int64) (int, error)
 	// Bulk operations for template deletion
 	GetBySessionIDs(sessionIDs []int64) ([]*Reservation, error)
 	DeleteBySessionIDs(sessionIDs []int64) error

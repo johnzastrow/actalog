@@ -2,7 +2,7 @@ package repository
 
 import (
 	"database/sql"
-	"fmt"
+	"errors"
 	"time"
 
 	"github.com/johnzastrow/actalog/internal/domain"
@@ -82,6 +82,9 @@ func (r *ClassPackageRepository) GetByID(id int64) (*domain.ClassPackage, error)
 		&pkg.CreatedAt,
 		&pkg.UpdatedAt,
 	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -239,6 +242,9 @@ func (r *UserClassCreditsRepository) GetByID(id int64) (*domain.UserClassCredits
 		&credits.UpdatedAt,
 		&credits.PackageName,
 	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -337,119 +343,32 @@ func (r *UserClassCreditsRepository) GetByUserAndOrganization(userID, orgID int6
 
 // GetAvailableCredits returns the total available (non-expired, not fully used) credits for a user in an organization
 func (r *UserClassCreditsRepository) GetAvailableCredits(userID, orgID int64) (int, error) {
-	var query string
-	if currentDriver == "postgres" {
-		query = rebindQuery(`SELECT COALESCE(SUM(credits_total - credits_used), 0)
-			FROM user_class_credits
-			WHERE user_id = ? AND organization_id = ?
-			AND credits_used < credits_total
-			AND (expires_at IS NULL OR expires_at > NOW())`)
-	} else {
-		query = rebindQuery(`SELECT COALESCE(SUM(credits_total - credits_used), 0)
-			FROM user_class_credits
-			WHERE user_id = ? AND organization_id = ?
-			AND credits_used < credits_total
-			AND (expires_at IS NULL OR expires_at > datetime('now'))`)
-	}
+	query := rebindQuery(`SELECT COALESCE(SUM(credits_total - credits_used), 0)
+		FROM user_class_credits
+		WHERE user_id = ? AND organization_id = ?
+		AND credits_used < credits_total
+		AND (expires_at IS NULL OR expires_at > ?)`)
 
 	var total int
-	err := r.db.QueryRow(query, userID, orgID).Scan(&total)
+	err := r.db.QueryRow(query, userID, orgID, time.Now().UTC()).Scan(&total)
 	return total, err
-}
-
-// UseCredit deducts 1 credit from the oldest non-expired balance
-func (r *UserClassCreditsRepository) UseCredit(userID, orgID int64) error {
-	// Find the oldest non-expired credits record with available credits
-	var creditID int64
-	var query string
-	if currentDriver == "postgres" {
-		query = rebindQuery(`SELECT id FROM user_class_credits
-			WHERE user_id = ? AND organization_id = ?
-			AND credits_used < credits_total
-			AND (expires_at IS NULL OR expires_at > NOW())
-			ORDER BY expires_at NULLS LAST, purchased_at
-			LIMIT 1`)
-	} else {
-		query = rebindQuery(`SELECT id FROM user_class_credits
-			WHERE user_id = ? AND organization_id = ?
-			AND credits_used < credits_total
-			AND (expires_at IS NULL OR expires_at > datetime('now'))
-			ORDER BY CASE WHEN expires_at IS NULL THEN 1 ELSE 0 END, expires_at, purchased_at
-			LIMIT 1`)
-	}
-
-	err := r.db.QueryRow(query, userID, orgID).Scan(&creditID)
-	if err == sql.ErrNoRows {
-		return fmt.Errorf("no available credits for user %d in organization %d", userID, orgID)
-	}
-	if err != nil {
-		return err
-	}
-
-	// Increment credits_used
-	updateQuery := rebindQuery(`UPDATE user_class_credits SET credits_used = credits_used + 1, updated_at = ? WHERE id = ?`)
-
-	_, err = r.db.Exec(updateQuery, time.Now(), creditID)
-	return err
-}
-
-// RefundCredit restores 1 credit to the user's balance (opposite of UseCredit)
-// It finds the most recently used credits record with credits_used > 0 and decrements it
-func (r *UserClassCreditsRepository) RefundCredit(userID, orgID int64) error {
-	// Find the most recently updated credits record that has credits_used > 0
-	var creditID int64
-	query := rebindQuery(`SELECT id FROM user_class_credits
-		WHERE user_id = ? AND organization_id = ?
-		AND credits_used > 0
-		ORDER BY updated_at DESC
-		LIMIT 1`)
-
-	err := r.db.QueryRow(query, userID, orgID).Scan(&creditID)
-	if err == sql.ErrNoRows {
-		// No credits to refund - this is not an error, just nothing to do
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("failed to find credits to refund: %w", err)
-	}
-
-	// Decrement credits_used
-	updateQuery := rebindQuery(`UPDATE user_class_credits SET credits_used = credits_used - 1, updated_at = ? WHERE id = ?`)
-
-	_, err = r.db.Exec(updateQuery, time.Now(), creditID)
-	if err != nil {
-		return fmt.Errorf("failed to refund credit: %w", err)
-	}
-
-	return nil
 }
 
 // GetExpiringSoon retrieves credits expiring within daysAhead days
 func (r *UserClassCreditsRepository) GetExpiringSoon(daysAhead int) ([]*domain.UserClassCredits, error) {
-	expirationDate := time.Now().AddDate(0, 0, daysAhead)
+	now := time.Now().UTC()
+	expirationDate := now.AddDate(0, 0, daysAhead)
 
-	var query string
-	if currentDriver == "postgres" {
-		query = rebindQuery(`SELECT ucc.id, ucc.user_id, ucc.organization_id, ucc.package_id, ucc.credits_total, ucc.credits_used, ucc.purchased_at, ucc.expires_at, ucc.notes, ucc.created_at, ucc.updated_at,
+	query := rebindQuery(`SELECT ucc.id, ucc.user_id, ucc.organization_id, ucc.package_id, ucc.credits_total, ucc.credits_used, ucc.purchased_at, ucc.expires_at, ucc.notes, ucc.created_at, ucc.updated_at,
 			cp.name as package_name, u.name as user_name, u.email as user_email
 			FROM user_class_credits ucc
 			LEFT JOIN class_packages cp ON ucc.package_id = cp.id
 			JOIN users u ON ucc.user_id = u.id
 			WHERE ucc.credits_used < ucc.credits_total
-			AND ucc.expires_at IS NOT NULL AND ucc.expires_at <= ? AND ucc.expires_at > NOW()
+			AND ucc.expires_at IS NOT NULL AND ucc.expires_at <= ? AND ucc.expires_at > ?
 			ORDER BY ucc.expires_at`)
-	} else {
-		query = rebindQuery(`SELECT ucc.id, ucc.user_id, ucc.organization_id, ucc.package_id, ucc.credits_total, ucc.credits_used, ucc.purchased_at, ucc.expires_at, ucc.notes, ucc.created_at, ucc.updated_at,
-			cp.name as package_name, u.name as user_name, u.email as user_email
-			FROM user_class_credits ucc
-			LEFT JOIN class_packages cp ON ucc.package_id = cp.id
-			JOIN users u ON ucc.user_id = u.id
-			WHERE ucc.credits_used < ucc.credits_total
-			AND ucc.expires_at IS NOT NULL AND ucc.expires_at <= ? AND ucc.expires_at > datetime('now')
-			ORDER BY ucc.expires_at`)
-	}
 
-	rows, err := r.db.Query(query, expirationDate)
+	rows, err := r.db.Query(query, expirationDate, now)
 	if err != nil {
 		return nil, err
 	}
