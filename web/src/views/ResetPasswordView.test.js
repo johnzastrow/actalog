@@ -13,36 +13,18 @@ vi.mock('@/utils/axios', () => ({
   }
 }))
 
-// Mock vue-router
-vi.mock('vue-router', async () => {
-  const actual = await vi.importActual('vue-router')
-  return {
-    ...actual,
-    useRoute: vi.fn(() => ({
-      params: { token: 'valid-reset-token' }
-    })),
-    useRouter: vi.fn(() => ({
-      push: vi.fn(),
-    })),
-    RouterLink: {
-      template: '<a><slot /></a>'
-    }
-  }
-})
 
 import axios from '@/utils/axios'
-import { useRoute } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
 
 describe('ResetPasswordView', () => {
   let wrapper
 
-  const createWrapper = (routeParams = { token: 'valid-reset-token' }) => {
+  const createWrapper = (linkToken = 'valid-reset-token') => {
     const pinia = createPinia()
     setActivePinia(pinia)
 
-    useRoute.mockReturnValue({
-      params: routeParams
-    })
+    window.history.replaceState(null, '', `/reset-password${linkToken ? `#token=${linkToken}` : ''}`)
 
     wrapper = mount(ResetPasswordView, {
       global: {
@@ -100,7 +82,7 @@ describe('ResetPasswordView', () => {
     })
 
     it('shows error when no token provided', async () => {
-      createWrapper({ token: '' })
+      createWrapper('')
       await flushPromises()
 
       const vm = wrapper.vm
@@ -204,6 +186,22 @@ describe('ResetPasswordView', () => {
 
       expect(vm.successMessage).toContain('Password has been reset')
       expect(vm.resetSuccess).toBe(true)
+    })
+
+    it('signs out locally after a reset, because the server ended the sessions', async () => {
+      axios.post.mockResolvedValue({ data: { message: 'Success' } })
+      createWrapper()
+      const authStore = useAuthStore()
+      authStore.token = 'jwt'
+      authStore.user = { id: 1 }
+
+      const vm = wrapper.vm
+      vm.newPassword = 'newpassword123'
+      vm.confirmPassword = 'newpassword123'
+      await vm.handleSubmit()
+      await flushPromises()
+
+      expect(authStore.isAuthenticated).toBe(false)
     })
 
     it('hides form after successful reset', async () => {
@@ -340,12 +338,13 @@ describe('ResetPasswordView', () => {
       expect(vm.loading).toBe(false)
     })
 
-    it('extracts token from route params on mount', async () => {
-      createWrapper({ token: 'my-special-token' })
+    it('takes the token from the link and clears it from the address bar', async () => {
+      createWrapper('my-special-token')
       await flushPromises()
 
       const vm = wrapper.vm
       expect(vm.token).toBe('my-special-token')
+      expect(window.location.href).not.toContain('my-special-token')
     })
 
     it('initializes with empty password fields', () => {
@@ -438,7 +437,7 @@ describe('ResetPasswordView', () => {
         }
       })
 
-      createWrapper({ token: 'valid-token-123' })
+      createWrapper('valid-token-123')
 
       const vm = wrapper.vm
 
@@ -482,7 +481,7 @@ describe('ResetPasswordView', () => {
         }
       })
 
-      createWrapper({ token: 'expired-token' })
+      createWrapper('expired-token')
 
       const vm = wrapper.vm
 

@@ -311,6 +311,7 @@ Full runbook: docs/security/PROTECTED_USERS.md#recovery`)
 	orgRepo := repository.NewOrganizationRepository(db)
 	notificationRepo := repository.NewNotificationRepository(db)
 	notificationLikeRepo := repository.NewNotificationLikeRepository(db)
+	accountTokenRepo := repository.NewAccountTokenRepository(db)
 	emailLogRepo := repository.NewEmailLogRepository(db, cfg.Database.Driver)
 
 	// Subscription repositories
@@ -368,6 +369,14 @@ Full runbook: docs/security/PROTECTED_USERS.md#recovery`)
 		}
 	}
 
+	if emailService != nil {
+		if os.Getenv("APP_URL") == "" {
+			appLogger.Warn("APP_URL is not set: links in emails will point to %s and will not work for users", appURL)
+		} else {
+			appLogger.Info("Links in emails point to %s", appURL)
+		}
+	}
+
 	// Initialize services
 	auditLogService := service.NewAuditLogService(auditLogRepo)
 	dataChangeLogService := service.NewDataChangeLogService(dataChangeLogRepo)
@@ -398,6 +407,8 @@ Full runbook: docs/security/PROTECTED_USERS.md#recovery`)
 		cfg.Security.MaxLoginAttempts,
 		cfg.Security.AccountLockoutDuration,
 	)
+
+	userService.SetAccountTokenRepository(accountTokenRepo)
 
 	// Create admin notification service for user event emails and in-app notifications
 	stdLogger := log.New(appLogger.Writer(), "[AdminNotify] ", 0)
@@ -521,6 +532,7 @@ Full runbook: docs/security/PROTECTED_USERS.md#recovery`)
 		appURL,
 	)
 	userImportService.SetAuditLogRepo(auditLogRepo)
+	userImportService.SetAccountTokenRepository(accountTokenRepo)
 
 	// Data quality service (for duplicate detection and data quality scanning)
 	dataQualityService := service.NewDataQualityService(db, cfg.Database.Driver, auditLogService)
@@ -586,6 +598,7 @@ Full runbook: docs/security/PROTECTED_USERS.md#recovery`)
 		appLogger,
 		appURL,
 	)
+	adminUserService.SetAccountTokenRepository(accountTokenRepo)
 	adminUserHandler := handler.NewAdminUserHandler(userService, adminUserService, appLogger)
 	sessionHandler := handler.NewSessionHandler(userService, appLogger)
 	exportHandler := handler.NewExportHandler(exportService)
@@ -671,12 +684,16 @@ Full runbook: docs/security/PROTECTED_USERS.md#recovery`)
 	// Initialize rate limiters
 	// Login/Register: 5 attempts per 15 minutes per IP
 	authRateLimiter := middleware.NewRateLimiter(5, 15*time.Minute)
-	// Password reset: 3 attempts per hour per IP
+	// Requests for a reset or verification email: 3 per hour per IP
 	passwordResetLimiter := middleware.NewRateLimiter(3, 1*time.Hour)
+	// Using an emailed link: 10 per 15 minutes per IP. Separate from the limit
+	// above, so a mistyped new password does not lock a user out of the reset.
+	emailLinkLimiter := middleware.NewRateLimiter(10, 15*time.Minute)
 
 	// Believe forwarding headers only from the configured proxies
 	authRateLimiter.TrustProxies(trustedProxies)
 	passwordResetLimiter.TrustProxies(trustedProxies)
+	emailLinkLimiter.TrustProxies(trustedProxies)
 
 	if len(cfg.JWT.SecretKey) < configs.MinJWTSecretLength {
 		appLogger.Warn("JWT_SECRET is shorter than %d characters; generate a longer one with: openssl rand -hex 32", configs.MinJWTSecretLength)
@@ -688,6 +705,7 @@ Full runbook: docs/security/PROTECTED_USERS.md#recovery`)
 	}
 	authRateLimiter.OnExceeded(rateLimitAuditHook)
 	passwordResetLimiter.OnExceeded(rateLimitAuditHook)
+	emailLinkLimiter.OnExceeded(rateLimitAuditHook)
 
 	// Middleware
 	r.Use(middleware.LoggingMiddleware(appLogger))
@@ -761,9 +779,9 @@ Full runbook: docs/security/PROTECTED_USERS.md#recovery`)
 		r.With(middleware.RateLimit(authRateLimiter)).Post("/auth/register", authHandler.Register)
 		r.With(middleware.RateLimit(authRateLimiter)).Post("/auth/login", authHandler.Login)
 		r.With(middleware.RateLimit(passwordResetLimiter)).Post("/auth/forgot-password", authHandler.ForgotPassword)
-		r.With(middleware.RateLimit(passwordResetLimiter)).Post("/auth/reset-password", authHandler.ResetPassword)
-		r.Get("/auth/verify-email", authHandler.VerifyEmail)
-		r.With(middleware.RateLimit(authRateLimiter)).Post("/auth/resend-verification", authHandler.ResendVerification)
+		r.With(middleware.RateLimit(emailLinkLimiter)).Post("/auth/reset-password", authHandler.ResetPassword)
+		r.With(middleware.RateLimit(emailLinkLimiter)).Post("/auth/verify-email", authHandler.VerifyEmail)
+		r.With(middleware.RateLimit(passwordResetLimiter)).Post("/auth/resend-verification", authHandler.ResendVerification)
 		r.Post("/auth/refresh", authHandler.RefreshToken)
 		r.Post("/auth/revoke", authHandler.RevokeToken)
 

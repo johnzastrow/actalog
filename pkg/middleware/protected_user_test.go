@@ -38,8 +38,6 @@ func (s *stubUserRepo) GetByID(id int64) (*domain.User, error) {
 // Stub out unused interface methods.
 func (s *stubUserRepo) Create(u *domain.User) error                            { panic("unused") }
 func (s *stubUserRepo) GetByEmail(e string) (*domain.User, error)              { panic("unused") }
-func (s *stubUserRepo) GetByResetToken(t string) (*domain.User, error)         { panic("unused") }
-func (s *stubUserRepo) GetByVerificationToken(t string) (*domain.User, error)  { panic("unused") }
 func (s *stubUserRepo) Update(u *domain.User) error                            { panic("unused") }
 func (s *stubUserRepo) UpdatePassword(id int64, hash string) error             { panic("unused") }
 func (s *stubUserRepo) Delete(id int64) error                                  { panic("unused") }

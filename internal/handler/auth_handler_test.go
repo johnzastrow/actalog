@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/johnzastrow/actalog/internal/domain"
 	"github.com/johnzastrow/actalog/internal/service"
 )
 
@@ -217,7 +218,7 @@ func TestAuthHandler_ResetPassword_InvalidInput(t *testing.T) {
 func TestAuthHandler_VerifyEmail_MissingToken(t *testing.T) {
 	handler := &AuthHandler{}
 
-	req := createTestRequest(http.MethodGet, "/api/auth/verify-email", "")
+	req := createTestRequest(http.MethodPost, "/api/auth/verify-email", `{}`)
 	rr := httptest.NewRecorder()
 
 	handler.VerifyEmail(rr, req)
@@ -427,7 +428,7 @@ func createTestUserService() *service.UserService {
 
 	auditLogService := service.NewAuditLogService(mockAuditLogRepo)
 
-	return service.NewUserService(
+	userService := service.NewUserService(
 		mockUserRepo,
 		mockRefreshTokenRepo,
 		mockUserSubRepo,
@@ -442,6 +443,8 @@ func createTestUserService() *service.UserService {
 		5,     // maxLoginAttempts
 		time.Minute*15,
 	)
+	userService.SetAccountTokenRepository(emptyTokenRepo{})
+	return userService
 }
 
 func TestAuthHandler_Register_Success(t *testing.T) {
@@ -555,21 +558,19 @@ func TestAuthHandler_ResetPassword_InvalidToken(t *testing.T) {
 
 	handler.ResetPassword(rr, req)
 
-	// Should fail - service returns 500 for invalid token
-	assertStatusCode(t, rr, http.StatusInternalServerError)
+	assertStatusCode(t, rr, http.StatusBadRequest)
 }
 
 func TestAuthHandler_VerifyEmail_InvalidToken(t *testing.T) {
 	userService := createTestUserService()
 	handler := NewAuthHandler(userService, createTestLogger())
 
-	req := createTestRequest(http.MethodGet, "/api/auth/verify-email?token=invalid-token", "")
+	req := createTestRequest(http.MethodPost, "/api/auth/verify-email", `{"token": "invalid-token"}`)
 	rr := httptest.NewRecorder()
 
 	handler.VerifyEmail(rr, req)
 
-	// Should fail - service returns 500 for invalid token
-	assertStatusCode(t, rr, http.StatusInternalServerError)
+	assertStatusCode(t, rr, http.StatusBadRequest)
 }
 
 func TestAuthHandler_ResendVerification_Success(t *testing.T) {
@@ -589,10 +590,8 @@ func TestAuthHandler_ResendVerification_Success(t *testing.T) {
 
 	handler.ResendVerification(rr, req)
 
-	// May return different status based on verification setting
-	if rr.Code != http.StatusOK && rr.Code != http.StatusBadRequest {
-		t.Errorf("Expected OK or BadRequest, got %d: %s", rr.Code, rr.Body.String())
-	}
+	// Always OK, so the response does not reveal the state of the account
+	assertStatusCode(t, rr, http.StatusOK)
 }
 
 func TestAuthHandler_RefreshToken_InvalidToken(t *testing.T) {
@@ -747,7 +746,7 @@ func createTestUserServiceWithRegistrationClosed() *service.UserService {
 
 	auditLogService := service.NewAuditLogService(mockAuditLogRepo)
 
-	return service.NewUserService(
+	userService := service.NewUserService(
 		mockUserRepo,
 		mockRefreshTokenRepo,
 		mockUserSubRepo,
@@ -762,6 +761,8 @@ func createTestUserServiceWithRegistrationClosed() *service.UserService {
 		5,
 		time.Minute*15,
 	)
+	userService.SetAccountTokenRepository(emptyTokenRepo{})
+	return userService
 }
 
 func TestAuthHandler_Register_RegistrationClosed(t *testing.T) {
@@ -835,15 +836,12 @@ func TestAuthHandler_VerifyEmail_ExpiredToken(t *testing.T) {
 	handler.Register(regRR, regReq)
 
 	// Try to verify with an expired/invalid token
-	req := createTestRequest(http.MethodGet, "/api/auth/verify-email?token=expired-or-invalid-token", "")
+	req := createTestRequest(http.MethodPost, "/api/auth/verify-email", `{"token": "expired-or-invalid-token"}`)
 	rr := httptest.NewRecorder()
 
 	handler.VerifyEmail(rr, req)
 
-	// Should return error (either BadRequest or InternalServerError depending on implementation)
-	if rr.Code != http.StatusBadRequest && rr.Code != http.StatusInternalServerError {
-		t.Errorf("Expected BadRequest or InternalServerError, got %d", rr.Code)
-	}
+	assertStatusCode(t, rr, http.StatusBadRequest)
 }
 
 func TestAuthHandler_Login_DisabledAccount(t *testing.T) {
@@ -887,3 +885,16 @@ func TestAuthHandler_Login_NoLogger(t *testing.T) {
 
 	assertStatusCode(t, loginRR, http.StatusOK)
 }
+
+// emptyTokenRepo is a token store in which no token is ever found
+type emptyTokenRepo struct{}
+
+func (emptyTokenRepo) Replace(*domain.AccountToken) error { return nil }
+func (emptyTokenRepo) GetByHash(string, string) (*domain.AccountToken, error) {
+	return nil, nil
+}
+func (emptyTokenRepo) GetByUser(int64, string) (*domain.AccountToken, error) {
+	return nil, nil
+}
+func (emptyTokenRepo) Consume(int64) (bool, error)       { return false, nil }
+func (emptyTokenRepo) DeleteForUser(int64, string) error { return nil }

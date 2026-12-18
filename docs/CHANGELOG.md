@@ -5,6 +5,39 @@ All notable changes to ActaLog will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-18 — Password reset and email verification
+
+**Before upgrading:** set `APP_URL` to the public address of the site. Links in
+emails are built from it, and the server logs the address it uses at startup.
+This release adds a database table (migration 0.36.0).
+
+### Fixed
+- Password-reset and email-verification links never worked: the tokens in them
+  were not stored, so every link was refused as invalid. This also affected
+  resets started by an admin or after a user import.
+- Changing the email address in the profile now sends a verification link to the
+  new address.
+- The "Resend verification email" links led to a page that did not exist.
+- Reset links open for signed-in users instead of going to the dashboard.
+- A new password that is too weak is refused with the reason and does not use up
+  the link. Earlier it gave a server error.
+- The registration page says that an email was sent only when one was.
+
+### Security
+- Only a hash of each token is stored. A link works once, expires (reset 1 hour,
+  verification 24 hours), and stops working if the account's email address changes,
+  the account is disabled, or a newer link is sent.
+- Tokens are in the part of the link that browsers do not send to servers, so they
+  stay out of access logs.
+- Asking for a link gives the same answer whether or not the address has an
+  account, and sends at most one email per minute to an account.
+- Using a link has its own rate limit (10 per 15 minutes), so a mistyped password
+  does not lock a user out. Asking for a verification link is limited to 3 per hour.
+
+### Changed
+- `POST /api/auth/verify-email` with the token in the body replaces the `GET` form.
+- Resetting a password lifts a lockout caused by failed logins.
+
 ## [1.3.11] - 2026-12-18 — Text field layout
 
 ### Fixed

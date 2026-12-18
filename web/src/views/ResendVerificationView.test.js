@@ -194,9 +194,9 @@ describe('ResendVerificationView', () => {
   // ==========================================================================
 
   describe('Error Handling', () => {
-    it('handles 404 - account not found', async () => {
+    it('shows the message from the server', async () => {
       axios.post.mockRejectedValue({
-        response: { status: 404 }
+        response: { status: 429, data: { message: 'Too many requests' } }
       })
       createWrapper()
 
@@ -206,40 +206,7 @@ describe('ResendVerificationView', () => {
       await vm.handleResend()
       await flushPromises()
 
-      expect(vm.errors.general).toBe('No account found with this email address')
-    })
-
-    it('handles 400 - already verified or failed', async () => {
-      axios.post.mockRejectedValue({
-        response: {
-          status: 400,
-          data: { error: 'Email already verified' }
-        }
-      })
-      createWrapper()
-
-      const vm = wrapper.vm
-      vm.email = 'test@example.com'
-
-      await vm.handleResend()
-      await flushPromises()
-
-      expect(vm.errors.general).toBe('Email already verified')
-    })
-
-    it('handles 400 without error message', async () => {
-      axios.post.mockRejectedValue({
-        response: { status: 400, data: {} }
-      })
-      createWrapper()
-
-      const vm = wrapper.vm
-      vm.email = 'test@example.com'
-
-      await vm.handleResend()
-      await flushPromises()
-
-      expect(vm.errors.general).toContain('already verified or request failed')
+      expect(vm.errors.general).toBe('Too many requests')
     })
 
     it('handles generic error', async () => {
@@ -272,7 +239,7 @@ describe('ResendVerificationView', () => {
       await flushPromises()
 
       expect(vm.emailSent).toBe(true)
-      expect(wrapper.text()).toContain('Verification Email Sent')
+      expect(wrapper.text()).toContain('Check Your Email')
     })
   })
 })

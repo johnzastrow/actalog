@@ -675,20 +675,6 @@ func (m *MockUserRepository) GetByEmail(email string) (*domain.User, error) {
 	return nil, nil
 }
 
-func (m *MockUserRepository) GetByResetToken(token string) (*domain.User, error) {
-	if m.shouldError {
-		return nil, m.errorToReturn
-	}
-	return nil, ErrMockNotFound
-}
-
-func (m *MockUserRepository) GetByVerificationToken(token string) (*domain.User, error) {
-	if m.shouldError {
-		return nil, m.errorToReturn
-	}
-	return nil, ErrMockNotFound
-}
-
 func (m *MockUserRepository) Update(user *domain.User) error {
 	if m.shouldError {
 		return m.errorToReturn

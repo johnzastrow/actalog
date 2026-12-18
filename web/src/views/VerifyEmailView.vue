@@ -24,10 +24,9 @@
             size="large"
             rounded
             class="text-none font-weight-bold"
-            style="color: rgb(var(--v-theme-on-surface));"
             @click="goToLogin"
           >
-            Go to Login
+            {{ authStore.isAuthenticated ? 'Go to Dashboard' : 'Go to Login' }}
           </v-btn>
         </div>
 
@@ -39,7 +38,7 @@
             {{ errorMessage }}
           </p>
 
-          <!-- Show resend option if token expired -->
+          <!-- Offer a new link when this one no longer works -->
           <div v-if="showResend">
             <v-text-field
               v-model="email"
@@ -62,10 +61,10 @@
             >
               Resend Verification Email
             </v-btn>
+            <p v-if="resendMessage" class="text-body-2 mb-3" role="status">{{ resendMessage }}</p>
           </div>
 
           <v-btn
-            
             color="primary"
             size="large"
             rounded
@@ -82,10 +81,12 @@
 
 <script setup>
 import { ref, onMounted } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
 import axios from '@/utils/axios'
+import { useAuthStore } from '@/stores/auth'
+import { takeLinkToken } from '@/utils/linkToken'
 
-const route = useRoute()
+const authStore = useAuthStore()
 const router = useRouter()
 
 const loading = ref(true)
@@ -95,9 +96,10 @@ const errorMessage = ref('')
 const showResend = ref(false)
 const email = ref('')
 const resending = ref(false)
+const resendMessage = ref('')
 
 onMounted(async () => {
-  const token = route.query.token
+  const token = takeLinkToken()
 
   if (!token) {
     error.value = true
@@ -107,13 +109,14 @@ onMounted(async () => {
   }
 
   try {
-    // Use relative URL to leverage Vite proxy in dev and work with any domain in production
-    const response = await axios.get('/api/auth/verify-email', {
-      params: { token }
-    })
+    const response = await axios.post('/api/auth/verify-email', { token })
 
     if (response.status === 200) {
       success.value = true
+      // Clear the "verify your email" reminder if the user is signed in here
+      if (authStore.isAuthenticated) {
+        await authStore.fetchProfile()
+      }
     }
   } catch (err) {
     error.value = true
@@ -121,8 +124,7 @@ onMounted(async () => {
     if (err.response?.data?.message) {
       errorMessage.value = err.response.data.message
 
-      // Show resend option if token expired
-      if (errorMessage.value.includes('expired')) {
+      if (errorMessage.value.includes('request a new one')) {
         showResend.value = true
       }
     } else {
@@ -142,14 +144,9 @@ const resendVerification = async () => {
       email: email.value
     })
 
-    alert('Verification email sent! Please check your inbox.')
-    showResend.value = false
+    resendMessage.value = 'If that address has an unverified account, a new link is on its way. Please check your inbox.'
   } catch (err) {
-    if (err.response?.data?.message) {
-      alert(err.response.data.message)
-    } else {
-      alert('Failed to resend verification email. Please try again.')
-    }
+    resendMessage.value = err.response?.data?.message || 'Failed to resend verification email. Please try again.'
   } finally {
     resending.value = false
   }

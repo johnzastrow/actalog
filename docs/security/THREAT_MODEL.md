@@ -152,8 +152,9 @@ Rate limiting uses an in-memory sliding-window limiter keyed by client IP.
 
 | Endpoint group | Limit | Window |
 |----------------|-------|--------|
-| `/auth/login`, `/auth/register`, `/auth/resend-verification` | 5 requests | 15 minutes |
-| `/auth/forgot-password`, `/auth/reset-password` | 3 requests | 1 hour |
+| `/auth/login`, `/auth/register` | 5 requests | 15 minutes |
+| `/auth/forgot-password`, `/auth/resend-verification` | 3 requests | 1 hour |
+| `/auth/reset-password`, `/auth/verify-email` | 10 requests | 15 minutes |
 
 When the limit is exceeded:
 - HTTP 429 is returned with `Retry-After` and `X-RateLimit-Limit` headers.

@@ -94,8 +94,6 @@ func (r *stubUserRepo) Create(user *domain.User) error {
 	r.users[user.ID] = &cp
 	return nil
 }
-func (r *stubUserRepo) GetByResetToken(token string) (*domain.User, error)        { return nil, nil }
-func (r *stubUserRepo) GetByVerificationToken(token string) (*domain.User, error) { return nil, nil }
 func (r *stubUserRepo) UpdatePassword(userID int64, hash string) error {
 	if u, ok := r.users[userID]; ok {
 		u.PasswordHash = hash
@@ -255,7 +253,9 @@ func makeProtectedUser(id int64) *domain.User {
 
 func newService(userRepo domain.UserRepository, rtRepo domain.RefreshTokenRepository, email AdminEmailSender, audit AdminAuditLogger) *AdminUserService {
 	log := &stubGuardLogger{}
-	return NewAdminUserService(userRepo, rtRepo, email, audit, log, "http://test.local")
+	svc := NewAdminUserService(userRepo, rtRepo, email, audit, log, "http://test.local")
+	svc.SetAccountTokenRepository(&memTokenRepo{})
+	return svc
 }
 
 // ---------------------------------------------------------------------------
@@ -342,7 +342,7 @@ func TestAdminUserService_UpdateProfile_EmailChangeResetsVerification(t *testing
 	// The second argument must be a full URL, not a bare token.
 	if len(emailSvc.verifyURLs) > 0 {
 		url := emailSvc.verifyURLs[0]
-		if !strings.HasPrefix(url, "http://test.local/verify-email?token=") {
+		if !strings.HasPrefix(url, "http://test.local/verify-email#token=") {
 			t.Errorf("SendVerificationEmail URL must be a full URL, got %q", url)
 		}
 	}
@@ -357,8 +357,7 @@ func TestAdminUserService_UpdateProfile_EmailChangeResetsVerification(t *testing
 }
 
 func TestAdminUserService_UpdateProfile_VerificationTokenStorageFailure_LogsAndContinues(t *testing.T) {
-	// Scenario: the first Update (profile save) succeeds; the second Update
-	// (token storage) fails. The service must:
+	// Scenario: the profile save succeeds; token storage fails. The service must:
 	//   - return nil (profile update succeeded)
 	//   - return the user with the new email and EmailVerified == false
 	//   - fire EventEmailChanged audit event
@@ -369,14 +368,11 @@ func TestAdminUserService_UpdateProfile_VerificationTokenStorageFailure_LogsAndC
 	user.EmailVerified = true
 	repo.addUser(user)
 
-	// Fail on the 2nd Update call (token storage); first call (profile) succeeds.
-	repo.updateErr = fmt.Errorf("db write error on token storage")
-	repo.updateErrOnCallN = 2
-
 	emailSvc := &stubEmailSvc{}
 	audit := &stubAuditLogger{}
 	guardLog := &stubGuardLogger{}
 	svc := NewAdminUserService(repo, &stubRefreshTokenRepo{}, emailSvc, audit, guardLog, "http://test.local")
+	svc.SetAccountTokenRepository(&memTokenRepo{replaceErr: fmt.Errorf("db write error on token storage")})
 
 	newEmail := "new@example.com"
 	fields := ProfileUpdateFields{Email: &newEmail}
@@ -552,7 +548,7 @@ func TestAdminUserService_ForcePasswordReset_SendsEmailAndRevokesTokens(t *testi
 	// The second argument must be a full URL, not a bare token.
 	if len(emailSvc.resetURLs) > 0 {
 		url := emailSvc.resetURLs[0]
-		if !strings.HasPrefix(url, "http://test.local/reset-password/") {
+		if !strings.HasPrefix(url, "http://test.local/reset-password#token=") {
 			t.Errorf("SendPasswordResetEmail URL must be a full URL, got %q", url)
 		}
 	}
@@ -779,6 +775,7 @@ func TestAdminUserService_AuditLogFailureSilentForNonFatalEvents(t *testing.T) {
 	audit := &stubAuditLogger{logErr: fmt.Errorf("audit db down")}
 	guardLog := &stubGuardLogger{}
 	svc := NewAdminUserService(repo, &stubRefreshTokenRepo{}, &stubEmailSvc{}, audit, guardLog, "http://test.local")
+	svc.SetAccountTokenRepository(&memTokenRepo{})
 
 	fields := ProfileUpdateFields{Name: strPtr("Quinn Updated")}
 	// Must not return an error — audit failure on profile_updated is non-fatal.
@@ -806,17 +803,17 @@ func TestAdminUserService_UpdateProfile_GetByIDErrorAfterGuard(t *testing.T) {
 	}
 }
 
-func TestAdminUserService_ForcePasswordReset_UpdateErrorPropagated(t *testing.T) {
+func TestAdminUserService_ForcePasswordReset_TokenStorageErrorPropagated(t *testing.T) {
 	repo := newStubUserRepo()
 	user := makeNormalUser(31, "rex@example.com", "Rex")
 	repo.addUser(user)
-	repo.updateErr = fmt.Errorf("db write error")
 
 	svc := newService(repo, &stubRefreshTokenRepo{}, &stubEmailSvc{}, &stubAuditLogger{})
+	svc.SetAccountTokenRepository(&memTokenRepo{replaceErr: fmt.Errorf("db write error")})
 
 	err := svc.ForcePasswordReset(1, 31)
 	if err == nil {
-		t.Fatal("expected error when Update fails during ForcePasswordReset")
+		t.Fatal("expected error when storing the token fails during ForcePasswordReset")
 	}
 }
 
@@ -828,6 +825,7 @@ func TestAdminUserService_ForcePasswordReset_AuditFailureLogged(t *testing.T) {
 	audit := &stubAuditLogger{logErr: fmt.Errorf("audit db down")}
 	guardLog := &stubGuardLogger{}
 	svc := NewAdminUserService(repo, &stubRefreshTokenRepo{}, &stubEmailSvc{}, audit, guardLog, "http://test.local")
+	svc.SetAccountTokenRepository(&memTokenRepo{})
 
 	// Should succeed — audit failure on password_reset_forced_by_admin is non-fatal.
 	err := svc.ForcePasswordReset(1, 32)
@@ -874,14 +872,8 @@ func (r *getByIDErrorOnSecondCallRepo) GetByID(id int64) (*domain.User, error) {
 func (r *getByIDErrorOnSecondCallRepo) GetByEmail(email string) (*domain.User, error) {
 	return nil, nil
 }
-func (r *getByIDErrorOnSecondCallRepo) Update(user *domain.User) error { return nil }
-func (r *getByIDErrorOnSecondCallRepo) Create(user *domain.User) error { return nil }
-func (r *getByIDErrorOnSecondCallRepo) GetByResetToken(token string) (*domain.User, error) {
-	return nil, nil
-}
-func (r *getByIDErrorOnSecondCallRepo) GetByVerificationToken(token string) (*domain.User, error) {
-	return nil, nil
-}
+func (r *getByIDErrorOnSecondCallRepo) Update(user *domain.User) error                 { return nil }
+func (r *getByIDErrorOnSecondCallRepo) Create(user *domain.User) error                 { return nil }
 func (r *getByIDErrorOnSecondCallRepo) UpdatePassword(userID int64, hash string) error { return nil }
 func (r *getByIDErrorOnSecondCallRepo) Delete(id int64) error                          { return nil }
 func (r *getByIDErrorOnSecondCallRepo) List(limit, offset int) ([]*domain.User, error) {

@@ -83,9 +83,9 @@ Admins also have exclusive access to bulk operations: importing and exporting us
 | Login | Y | Y | `POST /api/auth/login` | Public, rate limited (5/15min per IP) |
 | Logout | Y | Y | Client-side token removal | |
 | Request password reset | Y | Y | `POST /api/auth/forgot-password` | Public, rate limited (3/hr per IP) |
-| Reset password with token | Y | Y | `POST /api/auth/reset-password` | Public, rate limited (3/hr per IP) |
-| Verify email address | Y | Y | `GET /api/auth/verify-email` | Public, via email link |
-| Resend verification email | Y | Y | `POST /api/auth/resend-verification` | Public, rate limited (5/15min per IP) |
+| Reset password with token | Y | Y | `POST /api/auth/reset-password` | Public, rate limited (10/15min per IP) |
+| Verify email address | Y | Y | `POST /api/auth/verify-email` | Public, via email link, rate limited (10/15min per IP) |
+| Resend verification email | Y | Y | `POST /api/auth/resend-verification` | Public, rate limited (3/hr per IP) |
 | Refresh JWT token | Y | Y | `POST /api/auth/refresh` | Public |
 | Revoke refresh token | Y | Y | `POST /api/auth/revoke` | Public |
 | View own profile | Y | Y | `GET /api/users/profile` | |

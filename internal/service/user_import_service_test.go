@@ -454,6 +454,8 @@ func TestUserImportService_SendBatchPasswordResetEmails_Success(t *testing.T) {
 	userRepo.Create(user2)
 
 	svc := NewUserImportService(userRepo, userSubRepo, emailSvc, "http://localhost:3000")
+	tokenRepo := &memTokenRepo{}
+	svc.SetAccountTokenRepository(tokenRepo)
 
 	result, err := svc.SendBatchPasswordResetEmails([]int64{user1.ID, user2.ID})
 	if err != nil {
@@ -475,13 +477,9 @@ func TestUserImportService_SendBatchPasswordResetEmails_Success(t *testing.T) {
 		t.Errorf("Expected 2 password reset emails, got %d", len(emailSvc.passwordResetTo))
 	}
 
-	// Verify reset tokens were set
-	updatedUser1, _ := userRepo.GetByID(user1.ID)
-	if updatedUser1.ResetToken == nil {
-		t.Error("User1 should have reset token set")
-	}
-	if updatedUser1.ResetTokenExpiresAt == nil {
-		t.Error("User1 should have reset token expiry set")
+	// Each user got a token of their own
+	if len(tokenRepo.tokens) != 2 {
+		t.Errorf("Expected 2 stored reset tokens, got %d", len(tokenRepo.tokens))
 	}
 }
 

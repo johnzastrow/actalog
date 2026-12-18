@@ -27,7 +27,7 @@ const router = createRouter({
       meta: { requiresAuth: false }
     },
     {
-      path: '/reset-password/:token',
+      path: '/reset-password',
       name: 'reset-password',
       component: () => import('@/views/ResetPasswordView.vue'),
       meta: { requiresAuth: false }
@@ -36,6 +36,12 @@ const router = createRouter({
       path: '/verify-email',
       name: 'verify-email',
       component: () => import('@/views/VerifyEmailView.vue'),
+      meta: { requiresAuth: false }
+    },
+    {
+      path: '/resend-verification',
+      name: 'resend-verification',
+      component: () => import('@/views/ResendVerificationView.vue'),
       meta: { requiresAuth: false }
     },
     {
@@ -337,13 +343,10 @@ router.beforeEach((to, from, next) => {
   } else if (requiresCoach && authStore.user?.role !== 'coach' && authStore.user?.role !== 'admin') {
     // Redirect non-coaches trying to access coach routes
     next('/dashboard')
-  } else if ((to.name === 'login' || to.name === 'register' || to.name === 'forgot-password' || to.name === 'reset-password' || to.name === 'verify-email') && authStore.isAuthenticated) {
-    // If already authenticated, redirect auth flows to dashboard (except verify-email can be accessed)
-    if (to.name === 'verify-email') {
-      next()
-    } else {
-      next('/dashboard')
-    }
+  } else if ((to.name === 'login' || to.name === 'register' || to.name === 'forgot-password') && authStore.isAuthenticated) {
+    // Already signed in. Emailed links (reset-password, verify-email) still open,
+    // because people follow them in a browser where they are signed in.
+    next('/dashboard')
   } else {
     next()
   }

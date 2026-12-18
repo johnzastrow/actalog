@@ -3477,6 +3477,63 @@ var migrations = []Migration{
 			return nil
 		},
 	},
+	{
+		Version:     "0.36.0",
+		Description: "Add account_tokens table for password reset and email verification links",
+		Up: func(db *sql.DB, driver string) error {
+			var createQuery string
+			switch driver {
+			case "sqlite3":
+				createQuery = `
+					CREATE TABLE IF NOT EXISTS account_tokens (
+						id INTEGER PRIMARY KEY AUTOINCREMENT,
+						user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+						purpose VARCHAR(32) NOT NULL,
+						token_hash VARCHAR(64) NOT NULL UNIQUE,
+						email VARCHAR(255) NOT NULL,
+						expires_at DATETIME NOT NULL,
+						created_at DATETIME NOT NULL,
+						UNIQUE(user_id, purpose)
+					)`
+			case "postgres":
+				createQuery = `
+					CREATE TABLE IF NOT EXISTS account_tokens (
+						id BIGSERIAL PRIMARY KEY,
+						user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+						purpose VARCHAR(32) NOT NULL,
+						token_hash VARCHAR(64) NOT NULL UNIQUE,
+						email VARCHAR(255) NOT NULL,
+						expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+						created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+						UNIQUE(user_id, purpose)
+					)`
+			case "mysql":
+				createQuery = `
+					CREATE TABLE IF NOT EXISTS account_tokens (
+						id BIGINT AUTO_INCREMENT PRIMARY KEY,
+						user_id BIGINT NOT NULL,
+						purpose VARCHAR(32) NOT NULL,
+						token_hash VARCHAR(64) NOT NULL,
+						email VARCHAR(255) NOT NULL,
+						expires_at DATETIME NOT NULL,
+						created_at DATETIME NOT NULL,
+						UNIQUE KEY unique_account_token_hash (token_hash),
+						UNIQUE KEY unique_account_token_purpose (user_id, purpose),
+						FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+					)`
+			default:
+				return fmt.Errorf("unsupported driver: %s", driver)
+			}
+			if _, err := db.Exec(createQuery); err != nil {
+				return fmt.Errorf("failed to create account_tokens table: %w", err)
+			}
+			return nil
+		},
+		Down: func(db *sql.DB, driver string) error {
+			_, err := db.Exec(`DROP TABLE IF EXISTS account_tokens`)
+			return err
+		},
+	},
 }
 
 // truncateMigrationStmt returns the first n bytes of s (UTF-8 safe) for error messages.

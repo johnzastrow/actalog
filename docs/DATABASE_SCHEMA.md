@@ -13,7 +13,7 @@ ActaLog uses a relational database to store user data, workouts, movements, and 
 
 ## Schema Version
 
-**Current Version:** 1.3.2 (migration head: 0.35.0 — no schema changes in v1.3.1 / v1.3.2)
+**Current Version:** 1.4.0 (migration head: 0.36.0)
 
 > v0.35.0 adds per-dialect BEFORE UPDATE / BEFORE DELETE triggers on the `users` table that block writes to protected accounts at the database layer (L3 security). See `docs/security/PROTECTED_USERS.md` for the full protected-user policy and recovery procedures.
 
@@ -970,58 +970,29 @@ This section provides detailed field-level documentation including usage context
 - Tokens are revoked on explicit logout
 - Admins can revoke all sessions for a user via user management
 
-### password_resets
+### account_tokens
 
-Stores password reset tokens (separate repository implementation).
-
-| Column | Type | Constraints | Description |
-|--------|------|-------------|-------------|
-| id | BIGINT | PRIMARY KEY, AUTO_INCREMENT | Unique reset identifier |
-| user_id | BIGINT | NOT NULL, FOREIGN KEY | Reference to users.id |
-| token | VARCHAR(255) | UNIQUE, NOT NULL | Password reset token |
-| expires_at | TIMESTAMP | NOT NULL | Token expiration (1 hour) |
-| used_at | TIMESTAMP | NULL | When token was used |
-| created_at | TIMESTAMP | NOT NULL | Token creation time |
-
-**Indexes:**
-- PRIMARY KEY (id)
-- UNIQUE INDEX idx_password_resets_token (token)
-- INDEX idx_password_resets_user_id (user_id)
-
-**Foreign Keys:**
-- FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-
-**Security:**
-- Tokens are single-use only
-- Tokens expire after 1 hour
-- Email delivery via SMTP (configurable)
-
-### email_verification_tokens
-
-Stores email verification tokens (separate repository implementation).
+Tokens behind password-reset and email-verification links (migration 0.36.0).
+Only a hash is stored, so a copy of the database cannot be used to take over an
+account. Not included in backups.
 
 | Column | Type | Constraints | Description |
 |--------|------|-------------|-------------|
-| id | BIGINT | PRIMARY KEY, AUTO_INCREMENT | Unique verification identifier |
+| id | BIGINT | PRIMARY KEY, AUTO_INCREMENT | Unique identifier |
 | user_id | BIGINT | NOT NULL, FOREIGN KEY | Reference to users.id |
-| token | VARCHAR(255) | UNIQUE, NOT NULL | Email verification token |
-| expires_at | TIMESTAMP | NOT NULL | Token expiration (24 hours) |
-| used_at | TIMESTAMP | NULL | When token was used |
-| created_at | TIMESTAMP | NOT NULL | Token creation time |
+| purpose | VARCHAR(32) | NOT NULL | `password_reset` or `email_verification` |
+| token_hash | VARCHAR(64) | UNIQUE, NOT NULL | SHA-256 of the token |
+| email | VARCHAR(255) | NOT NULL | Address the link was sent to; the link is void if the account's email changes |
+| expires_at | TIMESTAMP | NOT NULL | 1 hour after a reset request, 24 hours for verification (UTC) |
+| created_at | TIMESTAMP | NOT NULL | Creation time (UTC) |
 
-**Indexes:**
-- PRIMARY KEY (id)
-- UNIQUE INDEX idx_email_verification_tokens_token (token)
-- INDEX idx_email_verification_tokens_user_id (user_id)
-
-**Foreign Keys:**
+**Constraints:**
+- UNIQUE (user_id, purpose): a new link replaces the earlier one
 - FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 
 **Behavior:**
-- Sent automatically on user registration
-- Sent on email address change
-- Tokens expire after 24 hours
-- Single-use tokens
+- A token is deleted when it is used, so each link works once
+- Changing or resetting a password discards an outstanding reset link
 
 ### data_change_logs
 
@@ -1926,7 +1897,7 @@ Database migrations are managed through `internal/repository/migrations.go` and 
 - `POST /api/auth/refresh` - Refresh JWT using refresh token
 - `POST /api/auth/forgot-password` - Request password reset
 - `POST /api/auth/reset-password` - Reset password with token
-- `GET /api/auth/verify-email?token=...` - Verify email address
+- `POST /api/auth/verify-email` - Verify email address with token
 - `POST /api/auth/resend-verification` - Resend verification email
 
 ### Users
@@ -2013,6 +1984,7 @@ Error message text is contract-locked: `protected user: writes blocked at db lay
 
 ## Version History
 
+- **v0.36.0**: `account_tokens` table for password-reset and email-verification links
 - **v0.35.0**: Protected-user BEFORE UPDATE / BEFORE DELETE triggers on `users` table (L3 security, all three dialects)
 - **v0.27.0-beta** (Current Schema): Class scheduling Phase 4 - documents, packages, credits, waitlist, notifications
 - **v0.26.0-beta**: Class scheduling Phases 1-3 - locations, templates, sessions, coaches, reservations

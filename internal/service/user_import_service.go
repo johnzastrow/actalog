@@ -2,9 +2,7 @@ package service
 
 import (
 	"bytes"
-	"crypto/rand"
 	"encoding/csv"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -24,6 +22,7 @@ type UserImportService struct {
 	auditLogRepo domain.AuditLogRepository
 	emailService email.EmailService
 	appURL       string
+	tokens       accountTokens
 }
 
 // NewUserImportService creates a new user import service
@@ -39,6 +38,12 @@ func NewUserImportService(
 		emailService: emailService,
 		appURL:       appURL,
 	}
+}
+
+// SetAccountTokenRepository sets the store for password-reset and
+// email-verification tokens. Without it those features report errors.
+func (s *UserImportService) SetAccountTokenRepository(repo domain.AccountTokenRepository) {
+	s.tokens = accountTokens{repo: repo}
 }
 
 // SetAuditLogRepo sets the audit log repository for logging user import actions
@@ -426,31 +431,15 @@ func (s *UserImportService) SendBatchPasswordResetEmailsWithAudit(userIDs []int6
 			continue
 		}
 
-		// Generate reset token
-		token, err := generateSecureToken()
+		token, err := s.tokens.issue(user, domain.TokenPurposePasswordReset)
 		if err != nil {
 			result.FailedCount++
-			result.Errors = append(result.Errors, fmt.Sprintf("user %d (%s): failed to generate token: %v", userID, user.Email, err))
-			continue
-		}
-
-		// Set token expiration (1 hour from now)
-		expiresAt := time.Now().Add(1 * time.Hour)
-
-		// Update user with reset token
-		user.ResetToken = &token
-		user.ResetTokenExpiresAt = &expiresAt
-
-		err = s.userRepo.Update(user)
-		if err != nil {
-			result.FailedCount++
-			result.Errors = append(result.Errors, fmt.Sprintf("user %d (%s): failed to save token: %v", userID, user.Email, err))
+			result.Errors = append(result.Errors, fmt.Sprintf("user %d (%s): failed to create reset link", userID, user.Email))
 			continue
 		}
 
 		// Send password reset email
-		resetURL := fmt.Sprintf("%s/reset-password/%s", s.appURL, token)
-		err = s.emailService.SendPasswordResetEmail(user.Email, resetURL)
+		err = s.emailService.SendPasswordResetEmail(user.Email, passwordResetURL(s.appURL, token))
 		if err != nil {
 			result.FailedCount++
 			result.Errors = append(result.Errors, fmt.Sprintf("user %d (%s): failed to send email: %v", userID, user.Email, err))
@@ -469,13 +458,4 @@ func (s *UserImportService) SendBatchPasswordResetEmailsWithAudit(userIDs []int6
 	}
 
 	return result, nil
-}
-
-// generateSecureToken generates a cryptographically secure random token
-func generateSecureToken() (string, error) {
-	bytes := make([]byte, 32) // 32 bytes = 256 bits
-	if _, err := rand.Read(bytes); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(bytes), nil
 }

@@ -8,7 +8,7 @@
               <img :src="authStore.logoPath" alt="ActaLog Logo" style="height: 80px; margin-bottom: 16px;" />
               <div class="text-primary mb-2">ActaLog</div>
               <div class="text-body-2 text-medium-emphasis">
-                {{ registrationSuccess ? 'Check Your Email' : 'Create your account' }}
+                {{ registrationSuccess ? (needsVerification ? 'Check Your Email' : 'Welcome') : 'Create your account' }}
               </div>
             </div>
           </v-card-title>
@@ -16,13 +16,14 @@
           <v-card-text class="pa-6">
             <!-- Success Message -->
             <div v-if="registrationSuccess" class="text-center">
-              <v-icon color="success" size="64" class="mb-4">mdi-email-check</v-icon>
+              <v-icon color="success" size="64" class="mb-4">{{ needsVerification ? 'mdi-email-check' : 'mdi-check-circle' }}</v-icon>
               <h3 class="text-h5 mb-3">Registration Successful!</h3>
+              <template v-if="needsVerification">
               <p class="text-body-1 mb-4">
                 We've sent a verification email to <strong>{{ email }}</strong>
               </p>
               <p class="text-body-2 text-medium-emphasis mb-4">
-                Please check your email and click the verification link to activate your account.
+                Please check your email and click the verification link to confirm your address.
                 The link will expire in 24 hours.
               </p>
 
@@ -44,10 +45,12 @@
                 </ul>
               </v-alert>
 
+              </template>
+
               <v-btn color="primary" block @click="router.push('/login')">
-                Go to Login
+                Continue
               </v-btn>
-              <div class="text-center mt-4">
+              <div v-if="needsVerification" class="text-center mt-4">
                 <span class="text-body-2">Didn't receive the email? </span>
                 <router-link to="/resend-verification" class="text-decoration-none">
                   Resend verification email
@@ -137,7 +140,7 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 
@@ -152,6 +155,8 @@ const loading = ref(false)
 const errors = ref({})
 const generalError = ref('')
 const registrationSuccess = ref(false)
+// The server verifies accounts at once when it does not require email verification
+const needsVerification = computed(() => !authStore.user?.email_verified)
 const showPassword = ref(false)
 const showConfirmPassword = ref(false)
 

@@ -19,24 +19,20 @@ vi.mock('vue-router', async () => {
     ...actual,
     useRouter: vi.fn(() => ({
       push: mockPush,
-    })),
-    useRoute: vi.fn(() => ({
-      query: { token: 'valid-token' }
     }))
   }
 })
 
 import axios from '@/utils/axios'
-import { useRoute } from 'vue-router'
 
 describe('VerifyEmailView', () => {
   let wrapper
 
-  const createWrapper = (routeQuery = { token: 'valid-token' }) => {
+  const createWrapper = (linkToken = 'valid-token') => {
     const pinia = createPinia()
     setActivePinia(pinia)
 
-    useRoute.mockReturnValue({ query: routeQuery })
+    window.history.replaceState(null, '', `/verify-email${linkToken ? `#token=${linkToken}` : ''}`)
 
     wrapper = shallowMount(VerifyEmailView, {
       global: {
@@ -73,7 +69,7 @@ describe('VerifyEmailView', () => {
 
   describe('Initialization', () => {
     it('shows loading state initially', () => {
-      axios.get.mockReturnValue(new Promise(() => {})) // Never resolves
+      axios.post.mockReturnValue(new Promise(() => {})) // Never resolves
       createWrapper()
 
       const vm = wrapper.vm
@@ -82,13 +78,12 @@ describe('VerifyEmailView', () => {
     })
 
     it('calls verify API with token on mount', async () => {
-      axios.get.mockResolvedValue({ status: 200 })
-      createWrapper({ token: 'test-token' })
+      axios.post.mockResolvedValueOnce({ status: 200 })
+      createWrapper('test-token')
       await flushPromises()
 
-      expect(axios.get).toHaveBeenCalledWith('/api/auth/verify-email', {
-        params: { token: 'test-token' }
-      })
+      expect(axios.post).toHaveBeenCalledWith('/api/auth/verify-email', { token: 'test-token' })
+      expect(window.location.href).not.toContain('test-token')
     })
   })
 
@@ -98,7 +93,7 @@ describe('VerifyEmailView', () => {
 
   describe('Success State', () => {
     it('shows success state when verification succeeds', async () => {
-      axios.get.mockResolvedValue({ status: 200 })
+      axios.post.mockResolvedValueOnce({ status: 200 })
       createWrapper()
       await flushPromises()
 
@@ -110,7 +105,7 @@ describe('VerifyEmailView', () => {
     })
 
     it('displays success message', async () => {
-      axios.get.mockResolvedValue({ status: 200 })
+      axios.post.mockResolvedValueOnce({ status: 200 })
       createWrapper()
       await flushPromises()
 
@@ -124,7 +119,7 @@ describe('VerifyEmailView', () => {
 
   describe('Error State', () => {
     it('shows error when no token provided', async () => {
-      createWrapper({ token: null })
+      createWrapper(null)
       await flushPromises()
 
       const vm = wrapper.vm
@@ -134,7 +129,7 @@ describe('VerifyEmailView', () => {
     })
 
     it('shows error when verification fails', async () => {
-      axios.get.mockRejectedValue({
+      axios.post.mockRejectedValueOnce({
         response: { data: { message: 'Token expired' } }
       })
       createWrapper()
@@ -147,8 +142,8 @@ describe('VerifyEmailView', () => {
     })
 
     it('shows resend option when token expired', async () => {
-      axios.get.mockRejectedValue({
-        response: { data: { message: 'Token has expired' } }
+      axios.post.mockRejectedValueOnce({
+        response: { data: { message: 'This verification link has expired. Please request a new one' } }
       })
       createWrapper()
       await flushPromises()
@@ -159,7 +154,7 @@ describe('VerifyEmailView', () => {
     })
 
     it('shows generic error for unknown errors', async () => {
-      axios.get.mockRejectedValue(new Error('Network error'))
+      axios.post.mockRejectedValueOnce(new Error('Network error'))
       createWrapper()
       await flushPromises()
 
@@ -176,8 +171,8 @@ describe('VerifyEmailView', () => {
 
   describe('Resend Verification', () => {
     it('does not resend without email', async () => {
-      axios.get.mockRejectedValue({
-        response: { data: { message: 'Token has expired' } }
+      axios.post.mockRejectedValueOnce({
+        response: { data: { message: 'This verification link has expired. Please request a new one' } }
       })
       createWrapper()
       await flushPromises()
@@ -187,13 +182,12 @@ describe('VerifyEmailView', () => {
 
       await vm.resendVerification()
 
-      expect(axios.post).not.toHaveBeenCalled()
+      expect(axios.post).toHaveBeenCalledTimes(1) // only the verification itself
     })
 
     it('calls resend API with email', async () => {
-      const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
-      axios.get.mockRejectedValue({
-        response: { data: { message: 'Token has expired' } }
+      axios.post.mockRejectedValueOnce({
+        response: { data: { message: 'This verification link has expired. Please request a new one' } }
       })
       axios.post.mockResolvedValue({})
 
@@ -209,14 +203,11 @@ describe('VerifyEmailView', () => {
       expect(axios.post).toHaveBeenCalledWith('/api/auth/resend-verification', {
         email: 'test@example.com'
       })
-
-      alertSpy.mockRestore()
     })
 
-    it('shows success alert on resend', async () => {
-      const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
-      axios.get.mockRejectedValue({
-        response: { data: { message: 'Token has expired' } }
+    it('shows a message on resend', async () => {
+      axios.post.mockRejectedValueOnce({
+        response: { data: { message: 'This verification link has expired. Please request a new one' } }
       })
       axios.post.mockResolvedValue({})
 
@@ -229,16 +220,12 @@ describe('VerifyEmailView', () => {
       await vm.resendVerification()
       await flushPromises()
 
-      expect(alertSpy).toHaveBeenCalledWith(expect.stringContaining('Verification email sent'))
-      expect(vm.showResend).toBe(false)
-
-      alertSpy.mockRestore()
+      expect(wrapper.text()).toContain('a new link is on its way')
     })
 
     it('handles resend error', async () => {
-      const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
-      axios.get.mockRejectedValue({
-        response: { data: { message: 'Token has expired' } }
+      axios.post.mockRejectedValueOnce({
+        response: { data: { message: 'This verification link has expired. Please request a new one' } }
       })
       axios.post.mockRejectedValue({
         response: { data: { message: 'Email not found' } }
@@ -253,16 +240,13 @@ describe('VerifyEmailView', () => {
       await vm.resendVerification()
       await flushPromises()
 
-      expect(alertSpy).toHaveBeenCalledWith('Email not found')
-
-      alertSpy.mockRestore()
+      expect(wrapper.text()).toContain('Email not found')
     })
 
     it('sets resending state during API call', async () => {
-      const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
       let resolvePost
-      axios.get.mockRejectedValue({
-        response: { data: { message: 'Token has expired' } }
+      axios.post.mockRejectedValueOnce({
+        response: { data: { message: 'This verification link has expired. Please request a new one' } }
       })
       axios.post.mockReturnValue(new Promise(resolve => { resolvePost = resolve }))
 
@@ -281,8 +265,6 @@ describe('VerifyEmailView', () => {
       await flushPromises()
 
       expect(vm.resending).toBe(false)
-
-      alertSpy.mockRestore()
     })
   })
 
@@ -292,7 +274,7 @@ describe('VerifyEmailView', () => {
 
   describe('Navigation', () => {
     it('navigates to login on goToLogin', async () => {
-      axios.get.mockResolvedValue({ status: 200 })
+      axios.post.mockResolvedValueOnce({ status: 200 })
       createWrapper()
       await flushPromises()
 

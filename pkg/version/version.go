@@ -7,13 +7,13 @@ const (
 	// Major version number
 	Major = 1
 	// Minor version number
-	Minor = 3
+	Minor = 4
 	// Patch version number
-	Patch = 11
+	Patch = 0
 	// PreRelease identifier (e.g., "alpha", "beta", "rc1")
 	PreRelease = ""
 	// Build number - increment this with each code change
-	Build = 66
+	Build = 67
 )
 
 // Version returns the full semantic version string
