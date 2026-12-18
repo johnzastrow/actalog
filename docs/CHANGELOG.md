@@ -5,6 +5,15 @@ All notable changes to ActaLog will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- Routes and wiring moved from `cmd/actalog/main.go` to `internal/server`, so
+  tests use the same routes and access rules as production. No change in behavior.
+- New integration tests for class scheduling and for the access rule of every API
+  route. CI runs all Go packages and fails when test coverage of the Go code or of
+  the web code drops below 50%.
+
 ## [1.4.0] - 2026-12-18 — Password reset and email verification
 
 **Before upgrading:** set `APP_URL` to the public address of the site. Links in

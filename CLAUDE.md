@@ -106,7 +106,7 @@ migrations/       # Database migrations
 **Production (Docker):**
 - Single port :8080 serves both API and static frontend
 - No separate Node.js process
-- `cmd/actalog/main.go:418-436` handles static file serving
+- `internal/server/server.go` handles static file serving
 
 ## Feature Testing Workflow
 
@@ -298,7 +298,7 @@ go test -race ./...                         # Race detection
 | Purpose | Location |
 |---------|----------|
 | Entry point | `cmd/actalog/main.go` |
-| Routes | `cmd/actalog/main.go:350-450` |
+| Routes | `internal/server/server.go` |
 | Config | `configs/config.go` |
 | Version | `pkg/version/version.go` |
 | Auth middleware | `pkg/middleware/auth.go` |

@@ -48,8 +48,18 @@ jobs:
           go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
           govulncheck ./...
 
-      - name: Run unit tests
-        run: go test ./internal/... -v
+      # Includes the integration tests on sqlite3, which drive the real routes
+      - name: Run all Go tests with coverage
+        run: go test ./... -coverpkg=./... -coverprofile=coverage.out
+
+      - name: Coverage floor (50%)
+        run: |
+          total=$(go tool cover -func=coverage.out | awk '/^total:/ { sub("%", "", $3); print $3 }')
+          echo "Go test coverage: ${total}%"
+          awk -v total="$total" 'BEGIN { exit !(total >= 50) }' || {
+            echo "::error::Go test coverage is ${total}%, below the 50% floor"
+            exit 1
+          }
 
       - name: Lockstep check (recovery scripts ↔ migration SQL)
         run: go test -count=1 ./scripts/recover/...
@@ -212,5 +222,5 @@ jobs:
       - name: Install web deps
         run: cd web && npm ci
 
-      - name: Run frontend tests
-        run: cd web && npm run test:run
+      - name: Run frontend tests with coverage (floor in vitest.config.js)
+        run: cd web && npm run test:coverage

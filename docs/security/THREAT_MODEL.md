@@ -168,7 +168,7 @@ entries further left can be forged by the client; then `X-Real-IP`.
 ```text
 Refs:
   pkg/middleware/rate_limit.go              — RateLimiter, RateLimit middleware
-  cmd/actalog/main.go (~line 643-654)       — limiter instantiation and wiring
+  internal/server/server.go                   — limiter instantiation and wiring
   internal/domain/audit_log.go              — EventRateLimitExceeded
 ```
 
@@ -330,7 +330,7 @@ if origin != "" && allowed {
 Refs:
   pkg/middleware/cors.go         — CORS middleware implementation
   pkg/middleware/cors_test.go    — asserts header absence for disallowed origins
-  cmd/actalog/main.go            — r.Use(middleware.CORS(cfg.App.CORSOrigins))
+  internal/server/server.go          — r.Use(middleware.CORS(cfg.App.CORSOrigins))
 ```
 
 ### Residual risks
@@ -355,7 +355,7 @@ Refs:
 ### Mitigations in place
 
 The `SecurityHeaders` middleware (`pkg/middleware/security_headers.go`) is wired as a
-global middleware in `cmd/actalog/main.go` after CORS, so it applies to every response
+global middleware in `internal/server/server.go` after CORS, so it applies to every response
 including API, static assets, and `/health`. It sets the following headers on every
 response:
 
@@ -390,7 +390,7 @@ direction.
 Refs:
   pkg/middleware/security_headers.go     — SecurityHeaders middleware + defaultCSP constant
   pkg/middleware/security_headers_test.go
-  cmd/actalog/main.go                    — r.Use(middleware.SecurityHeaders)
+  internal/server/server.go              — r.Use(middleware.SecurityHeaders)
 ```
 
 ### Residual risks
