@@ -9,7 +9,7 @@ ActaLog is a mobile-first CrossFit workout tracker built with:
 - **Frontend:** Vue.js 3, Vuetify 4, Pinia
 - **Architecture:** Clean Architecture with strict layer separation
 
-**Version:** 1.3.10
+**Version:** 1.3.11
 
 ## Quick Reference
 
