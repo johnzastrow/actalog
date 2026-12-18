@@ -40,6 +40,11 @@ updates:
         patterns:
           - "vite*"
           - "@vitejs/*"
+      # vitest and its coverage plugin must move to the same version together
+      vitest:
+        patterns:
+          - "vitest"
+          - "@vitest/*"
       dev-dependencies:
         dependency-type: "development"
         update-types:

@@ -6,10 +6,10 @@ This file provides guidance to Claude Code when working with this repository.
 
 ActaLog is a mobile-first CrossFit workout tracker built with:
 - **Backend:** Go (Chi router), SQLite/PostgreSQL/MySQL
-- **Frontend:** Vue.js 3, Vuetify 3, Pinia
+- **Frontend:** Vue.js 3, Vuetify 4, Pinia
 - **Architecture:** Clean Architecture with strict layer separation
 
-**Version:** 1.3.2
+**Version:** 1.3.9
 
 ## Quick Reference
 
@@ -206,7 +206,7 @@ pkill -9 -f actalog 2>/dev/null; docker stop $(docker ps -q --filter "publish=80
 
 ### Vue.js
 - Composition API with `<script setup>`
-- Vuetify 3 components for UI
+- Vuetify 4 components for UI
 - Pinia for shared state
 - Run ESLint and Prettier before committing
 
@@ -226,7 +226,7 @@ The `br8kwall@gmail.com` account is system-protected and cannot be modified by a
 
 **For all testing, use this dedicated account instead of modifying protected users:**
 - Email: `claude@there.com`
-- Password: `FuzzyBanana38`
+- Password: set locally in `ACTALOG_TEST_ADMIN_PASSWORD`; never write it in a tracked file
 - Role: `admin`
 
 Create this account in all testing databases (PostgreSQL, MariaDB, SQLite) as needed.
