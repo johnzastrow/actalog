@@ -295,7 +295,7 @@ func TestNotificationService_MarkAsRead(t *testing.T) {
 		CreatedAt: time.Now(),
 	})
 
-	err := service.MarkAsRead(1)
+	err := service.MarkAsRead(1, 1)
 	if err != nil {
 		t.Errorf("MarkAsRead() error = %v", err)
 		return
@@ -351,7 +351,7 @@ func TestNotificationService_DeleteNotification(t *testing.T) {
 		CreatedAt: time.Now(),
 	})
 
-	err := service.DeleteNotification(1)
+	err := service.DeleteNotification(1, 1)
 	if err != nil {
 		t.Errorf("DeleteNotification() error = %v", err)
 		return
@@ -361,6 +361,22 @@ func TestNotificationService_DeleteNotification(t *testing.T) {
 	notification, _ := notifRepo.GetByID(1)
 	if notification != nil {
 		t.Error("DeleteNotification() did not delete the notification")
+	}
+}
+
+func TestNotificationService_OtherUsersNotification(t *testing.T) {
+	notifRepo := newTestNotificationRepo()
+	service := NewNotificationService(notifRepo, nil, nil, nil, nil)
+	notifRepo.Create(&domain.Notification{UserID: 1, Type: domain.NotificationTypePRAchievement, Title: "Test", CreatedAt: time.Now()})
+
+	if err := service.MarkAsRead(1, 2); err != ErrNotificationNotFound {
+		t.Errorf("MarkAsRead() by another user: error = %v, want ErrNotificationNotFound", err)
+	}
+	if err := service.DeleteNotification(1, 2); err != ErrNotificationNotFound {
+		t.Errorf("DeleteNotification() by another user: error = %v, want ErrNotificationNotFound", err)
+	}
+	if n, _ := notifRepo.GetByID(1); n == nil || n.ReadAt != nil {
+		t.Error("another user changed the notification")
 	}
 }
 

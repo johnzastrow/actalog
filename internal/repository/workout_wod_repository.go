@@ -86,16 +86,21 @@ func (r *WorkoutWODRepository) ListByWorkout(workoutID int64) ([]*domain.Workout
 	return r.scanWorkoutWODs(rows)
 }
 
-// ListByWorkoutWithDetails retrieves WODs with full WOD details
+// ListByWorkoutWithDetails retrieves WODs with full WOD details. The description
+// of another user's private WOD is left out, because anyone can link a WOD to
+// their own template by ID. Standard templates are curated by admins and shown whole.
 func (r *WorkoutWODRepository) ListByWorkoutWithDetails(workoutID int64) ([]*domain.WorkoutWODWithDetails, error) {
 	query := rebindQuery(`
 		SELECT
 			ww.id, ww.workout_id, ww.wod_id, ww.score_value, ww.division, ww.is_pr,
 			ww.instructions, ww.notes, ww.order_index, ww.created_at, ww.updated_at,
 			w.name as wod_name, w.type as wod_type, w.regime as wod_regime,
-			w.score_type as wod_score_type, w.description as wod_description
+			w.score_type as wod_score_type,
+			CASE WHEN w.is_standard = true OR t.created_by IS NULL OR w.created_by = t.created_by
+			     THEN w.description ELSE '' END as wod_description
 		FROM workout_wods ww
 		JOIN wods w ON ww.wod_id = w.id
+		JOIN workouts t ON ww.workout_id = t.id
 		WHERE ww.workout_id = ?
 		ORDER BY ww.order_index`)
 

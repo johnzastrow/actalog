@@ -385,7 +385,7 @@ func (r *WODRepository) Search(query string, limit int) ([]*domain.WOD, error) {
 		args = append(args, limit)
 	}
 
-	rows, err := r.db.Query(searchQuery, args...)
+	rows, err := r.db.Query(rebindQuery(searchQuery), args...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to search wods: %w", err)
 	}

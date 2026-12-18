@@ -166,7 +166,7 @@ func (h *WorkoutTemplateHandler) GetTemplate(w http.ResponseWriter, r *http.Requ
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
-	if template == nil {
+	if template == nil || !template.VisibleTo(requestUser(r)) {
 		http.Error(w, "Template not found", http.StatusNotFound)
 		return
 	}

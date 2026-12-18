@@ -5,6 +5,39 @@ All notable changes to ActaLog will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.10] - 2026-12-17 — Security fixes
+
+### Security
+- The server refuses to start when `JWT_SECRET` is empty or still an example
+  value, in every environment. **Check this setting before upgrading.**
+- CSV import no longer lets a non-admin overwrite standard items or items that
+  belong to someone else, or create items on another user's behalf.
+- Custom movements can be changed or deleted only by their creator or an admin.
+- Disabling or deleting an account, or changing its role, takes effect on the next
+  request. Changing or resetting a password ends the user's saved sessions.
+- Login and password-reset rate limits can no longer be avoided with a forged
+  `X-Forwarded-For` header. New setting `TRUSTED_PROXIES` for setups with several
+  proxies or a proxy on a public address.
+- Custom WODs and templates are readable only by their creator and admins.
+- Users can mark as read or delete only their own notifications.
+- Coaches can check in or mark absent only reservations in the session they are
+  running, and class waitlists are visible only to staff.
+- `/uploads/` no longer lists directory contents.
+- Request bodies are limited to 2 MB, 12 MB for file uploads and 2 GB for backup
+  uploads. Debug logging no longer buffers whole bodies or records passwords and
+  tokens, and password-reset and verification links are no longer logged.
+- User-entered text is escaped in HTML emails, line breaks are removed from email
+  headers, and new email addresses are validated.
+
+### Changed
+- Custom movements made through the app did not record who created them. New ones
+  do; existing ones without a creator can now be changed only by an admin.
+
+### Fixed
+- WOD and movement search always failed on PostgreSQL.
+- A web test of the default workout date failed in the evening, US Eastern time,
+  on machines set to another time zone.
+
 ## [1.3.9] - 2026-12-17 — Dependency and security updates; hardening guide
 
 ### Security

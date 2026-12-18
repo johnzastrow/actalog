@@ -206,9 +206,11 @@ func (r *UserWorkoutRepository) GetByIDWithDetails(id int64, userID int64) (*dom
 			SELECT ww.id, ww.workout_id, ww.wod_id,
 				   ww.order_index, ww.created_at, ww.updated_at,
 				   w.name as wod_name, w.type as wod_type, w.regime as wod_regime,
-				   w.score_type as wod_score_type, w.description as wod_description
+				   w.score_type as wod_score_type,
+			       CASE WHEN w.is_standard = true OR t.created_by IS NULL OR w.created_by = t.created_by THEN w.description ELSE '' END as wod_description
 			FROM workout_wods ww
 			JOIN wods w ON ww.wod_id = w.id
+			JOIN workouts t ON ww.workout_id = t.id
 			WHERE ww.workout_id = ?
 			ORDER BY ww.order_index`)
 
@@ -572,9 +574,11 @@ func (r *UserWorkoutRepository) ListByUserWithDetails(userID int64, limit, offse
 		wodQuery := fmt.Sprintf(`
 			SELECT ww.id, ww.workout_id, ww.wod_id, ww.order_index, ww.created_at, ww.updated_at,
 			       w.name as wod_name, w.type as wod_type, w.regime as wod_regime,
-			       w.score_type as wod_score_type, w.description as wod_description
+			       w.score_type as wod_score_type,
+			       CASE WHEN w.is_standard = true OR t.created_by IS NULL OR w.created_by = t.created_by THEN w.description ELSE '' END as wod_description
 			FROM workout_wods ww
 			JOIN wods w ON ww.wod_id = w.id
+			JOIN workouts t ON ww.workout_id = t.id
 			WHERE ww.workout_id IN (%s)
 			ORDER BY ww.workout_id, ww.order_index`, placeholders)
 

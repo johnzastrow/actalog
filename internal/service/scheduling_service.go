@@ -939,6 +939,20 @@ func (s *SchedulingService) VerifyCoachAccessToSession(coachUserID, sessionID in
 	return nil
 }
 
+// VerifyReservationInSession checks that a reservation belongs to a session.
+// Coach access is granted per session, so acting on a reservation from any other
+// session must be refused.
+func (s *SchedulingService) VerifyReservationInSession(reservationID, sessionID int64) error {
+	reservation, err := s.reservationRepo.GetByID(reservationID)
+	if err != nil {
+		return fmt.Errorf("failed to get reservation: %w", err)
+	}
+	if reservation == nil || reservation.SessionID != sessionID {
+		return ErrReservationNotFound
+	}
+	return nil
+}
+
 // IsUserCoach checks if a user is a coach for any organization
 func (s *SchedulingService) IsUserCoach(userID int64) (bool, error) {
 	assignments, err := s.coachAssignmentRepo.GetByUserID(userID)

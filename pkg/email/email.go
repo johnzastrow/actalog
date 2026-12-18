@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"html"
 	"log"
 	"net"
 	"net/smtp"
@@ -133,6 +134,12 @@ func extractEmailAddress(addr string) string {
 	return strings.TrimSpace(addr)
 }
 
+// headerValue removes line breaks so that a value cannot add headers or end the
+// header section of a message.
+func headerValue(value string) string {
+	return strings.NewReplacer("\r", "", "\n", " ").Replace(value)
+}
+
 // Send sends an email message.
 //
 // Nil-receiver behavior: if email is disabled at startup
@@ -175,7 +182,7 @@ func (s *Service) Send(msg Message) error {
 	// Build message
 	message := ""
 	for k, v := range headers {
-		message += fmt.Sprintf("%s: %s\r\n", k, v)
+		message += fmt.Sprintf("%s: %s\r\n", k, headerValue(v))
 	}
 	message += "\r\n" + msg.Body
 
@@ -290,7 +297,7 @@ func (s *Service) SendPasswordResetEmail(to, resetURL string) error {
 	if s == nil {
 		return nil
 	}
-	s.logger.Printf("[INFO] Preparing password reset email for %s with URL: %s", to, resetURL)
+	s.logger.Printf("[INFO] Preparing password reset email for %s", to)
 	subject := "ActaLog - Password Reset Request"
 
 	body := fmt.Sprintf(`
@@ -344,7 +351,7 @@ func (s *Service) SendVerificationEmail(to, verifyURL string) error {
 	if s == nil {
 		return nil
 	}
-	s.logger.Printf("[INFO] Preparing verification email for %s with URL: %s", to, verifyURL)
+	s.logger.Printf("[INFO] Preparing verification email for %s", to)
 	subject := "ActaLog - Verify Your Email Address"
 
 	body := fmt.Sprintf(`
@@ -477,7 +484,7 @@ func (s *Service) SendWelcomeEmail(to, userName, appURL string) error {
     </div>
 </body>
 </html>
-`, userName, appURL)
+`, html.EscapeString(userName), appURL)
 
 	return s.Send(Message{
 		To:      []string{to},
@@ -555,7 +562,7 @@ func (s *Service) SendWithDebug(msg Message) SendResult {
 	// Build message
 	message := ""
 	for k, v := range headers {
-		message += fmt.Sprintf("%s: %s\r\n", k, v)
+		message += fmt.Sprintf("%s: %s\r\n", k, headerValue(v))
 	}
 	message += "\r\n" + msg.Body
 

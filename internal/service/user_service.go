@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/mail"
+	"strings"
 	"time"
 	"unicode"
 
@@ -26,6 +28,7 @@ var (
 	ErrInvalidRefreshToken      = errors.New("invalid or expired refresh token")
 	ErrAccountLocked            = errors.New("account locked due to too many failed login attempts")
 	ErrAccountDisabled          = errors.New("account has been disabled by an administrator")
+	ErrInvalidEmail             = errors.New("invalid email address")
 )
 
 // UserService handles user-related business logic
@@ -131,6 +134,9 @@ func (s *UserService) Register(name, email, password string) (*domain.User, stri
 	}
 	if password == "" {
 		return nil, "", fmt.Errorf("password is required")
+	}
+	if err := validateEmail(email); err != nil {
+		return nil, "", err
 	}
 	if err := validatePassword(password); err != nil {
 		return nil, "", err
@@ -479,6 +485,7 @@ func (s *UserService) ResetPassword(token, newPassword string) error {
 	if err != nil {
 		return fmt.Errorf("failed to update password: %w", err)
 	}
+	s.endSessions(user.ID)
 
 	// Log the password reset
 	if s.auditLogService != nil {
@@ -576,6 +583,7 @@ func (s *UserService) ChangePassword(userID int64, oldPassword, newPassword stri
 	if err := s.userRepo.UpdatePassword(userID, hashedPassword); err != nil {
 		return err
 	}
+	s.endSessions(userID)
 
 	// Log the password change
 	if s.auditLogService != nil {
@@ -685,6 +693,9 @@ func (s *UserService) RefreshAccessToken(refreshTokenStr string) (*domain.User, 
 	if user == nil {
 		return nil, "", ErrUserNotFound
 	}
+	if user.AccountDisabled {
+		return nil, "", ErrAccountDisabled
+	}
 
 	// Generate new JWT access token
 	token, err := auth.GenerateToken(user.ID, user.Email, user.Role, s.jwtSecretKey, s.jwtExpiration)
@@ -719,6 +730,41 @@ func (s *UserService) RevokeRefreshToken(tokenStr string) error {
 		return fmt.Errorf("failed to revoke refresh token: %w", err)
 	}
 
+	return nil
+}
+
+// endSessions revokes a user's saved sessions after a security-relevant change.
+// The change itself has already been made, so a failure is reported, not returned.
+func (s *UserService) endSessions(userID int64) {
+	if s.refreshTokenRepo == nil {
+		return
+	}
+	if err := s.refreshTokenRepo.RevokeAllForUser(userID); err != nil {
+		fmt.Printf("warning: failed to revoke sessions for user %d: %v\n", userID, err)
+	}
+}
+
+// UserState reports a user's current role and whether the account may be used.
+// It backs the middleware that checks every authenticated request.
+func (s *UserService) UserState(userID int64) (role string, active bool, err error) {
+	user, err := s.userRepo.GetByID(userID)
+	if err != nil {
+		return "", false, fmt.Errorf("failed to get user: %w", err)
+	}
+	if user == nil || user.AccountDisabled {
+		return "", false, nil
+	}
+	return user.Role, true, nil
+}
+
+// validateEmail accepts only a bare address such as name@example.com. Emails are
+// placed in mail headers and messages, so control characters, display names and
+// quoted forms are rejected.
+func validateEmail(email string) error {
+	addr, err := mail.ParseAddress(email)
+	if err != nil || addr.Address != email || strings.ContainsAny(email, "<>\"\r\n\t ") {
+		return ErrInvalidEmail
+	}
 	return nil
 }
 
@@ -758,6 +804,9 @@ func (s *UserService) UpdateProfile(userID int64, name, email string, birthday *
 
 	// Check if email is being changed
 	if email != "" && email != user.Email {
+		if err := validateEmail(email); err != nil {
+			return nil, err
+		}
 		// Check if new email already exists
 		existingUser, err := s.userRepo.GetByEmail(email)
 		if err != nil {
@@ -951,6 +1000,7 @@ func (s *UserService) DisableAccount(adminUserID, targetUserID int64, reason str
 	if err := s.userRepo.DisableAccount(targetUserID, adminUserID, reason); err != nil {
 		return fmt.Errorf("failed to disable account: %w", err)
 	}
+	s.endSessions(targetUserID)
 
 	// Log the disable event
 	if s.auditLogService != nil {

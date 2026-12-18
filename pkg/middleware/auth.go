@@ -58,6 +58,53 @@ func Auth(jwtSecret string) func(http.Handler) http.Handler {
 	}
 }
 
+// OptionalAuth authenticates a request that carries a token and lets a request
+// without one through as anonymous. A token that is present but invalid is still
+// rejected, so clients refresh it instead of silently seeing less data.
+func OptionalAuth(jwtSecret string) func(http.Handler) http.Handler {
+	authenticate := Auth(jwtSecret)
+	return func(next http.Handler) http.Handler {
+		authenticated := authenticate(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") == "" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			authenticated.ServeHTTP(w, r)
+		})
+	}
+}
+
+// UserStateFunc reports a user's current role and whether the account may be
+// used. It returns active=false for disabled and deleted accounts.
+type UserStateFunc func(userID int64) (role string, active bool, err error)
+
+// CurrentUserState checks the authenticated user against the database, so that
+// disabling, deleting or changing the role of an account takes effect at once
+// and not when its access token expires. It must run after Auth or OptionalAuth;
+// anonymous requests pass through unchanged.
+func CurrentUserState(lookup UserStateFunc) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			userID, ok := GetUserID(r.Context())
+			if !ok {
+				next.ServeHTTP(w, r)
+				return
+			}
+			role, active, err := lookup(userID)
+			if err != nil {
+				http.Error(w, `{"message":"Unable to verify account"}`, http.StatusInternalServerError)
+				return
+			}
+			if !active {
+				http.Error(w, `{"message":"Invalid or expired token"}`, http.StatusUnauthorized)
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), UserRoleKey, role)))
+		})
+	}
+}
+
 // GetUserID extracts user ID from context
 func GetUserID(ctx context.Context) (int64, bool) {
 	userID, ok := ctx.Value(UserIDKey).(int64)

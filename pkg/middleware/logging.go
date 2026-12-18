@@ -3,6 +3,7 @@ package middleware
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -36,6 +37,50 @@ func (rw *loggingResponseWriter) Write(b []byte) (int, error) {
 	return size, err
 }
 
+// maxLoggedBody is the largest request body that is parsed for debug logging.
+const maxLoggedBody = 64 << 10
+
+// prefixedBody replays the bytes already read for logging, then the rest.
+type prefixedBody struct {
+	io.Reader
+	io.Closer
+}
+
+// errReader replays an error hit while reading the prefix, or nothing.
+type errReader struct{ err error }
+
+func (e errReader) Read([]byte) (int, error) {
+	if e.err != nil {
+		return 0, e.err
+	}
+	return 0, io.EOF
+}
+
+// describeBody renders a request body for the debug log with secrets removed.
+func describeBody(body []byte) string {
+	if len(body) > maxLoggedBody {
+		return fmt.Sprintf("[over %d bytes, not logged]", maxLoggedBody)
+	}
+	var fields map[string]interface{}
+	if err := json.Unmarshal(body, &fields); err != nil {
+		if len(body) > 200 {
+			return string(body[:200]) + "... [truncated]"
+		}
+		return string(body)
+	}
+	for key := range fields {
+		lower := strings.ToLower(key)
+		if strings.Contains(lower, "password") || strings.Contains(lower, "token") || strings.Contains(lower, "secret") {
+			fields[key] = "[REDACTED]"
+		}
+	}
+	sanitized, err := json.Marshal(fields)
+	if err != nil {
+		return "[unprintable]"
+	}
+	return string(sanitized)
+}
+
 // LoggingMiddleware creates a middleware that logs HTTP requests with detailed information
 func LoggingMiddleware(log *logger.Logger) func(next http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
@@ -45,32 +90,11 @@ func LoggingMiddleware(log *logger.Logger) func(next http.Handler) http.Handler 
 			// Capture request body for non-GET requests (for debugging)
 			var requestBody string
 			if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Body != nil {
-				bodyBytes, err := io.ReadAll(r.Body)
-				if err == nil {
-					// Restore body for handlers
-					r.Body = io.NopCloser(bytes.NewBuffer(bodyBytes))
-
-					// Parse and sanitize request body (hide passwords)
-					var bodyMap map[string]interface{}
-					if err := json.Unmarshal(bodyBytes, &bodyMap); err == nil {
-						// Redact sensitive fields
-						if _, ok := bodyMap["password"]; ok {
-							bodyMap["password"] = "[REDACTED]"
-						}
-						if _, ok := bodyMap["token"]; ok {
-							bodyMap["token"] = "[REDACTED]"
-						}
-						sanitized, _ := json.Marshal(bodyMap)
-						requestBody = string(sanitized)
-					} else {
-						// If not JSON, just truncate long bodies
-						if len(bodyBytes) > 200 {
-							requestBody = string(bodyBytes[:200]) + "... [truncated]"
-						} else {
-							requestBody = string(bodyBytes)
-						}
-					}
-				}
+				// Read only a bounded prefix: this runs before authentication, so
+				// buffering the whole body would let anyone exhaust memory.
+				prefix, err := io.ReadAll(io.LimitReader(r.Body, maxLoggedBody+1))
+				r.Body = &prefixedBody{Reader: io.MultiReader(bytes.NewReader(prefix), errReader{err}, r.Body), Closer: r.Body}
+				requestBody = describeBody(prefix)
 			}
 
 			// Wrap response writer to capture status and body

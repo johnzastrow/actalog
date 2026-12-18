@@ -190,6 +190,11 @@ func (s *ImportService) ConfirmWODImport(csvData io.Reader, userID int64, isAdmi
 				if err != nil {
 					return nil, fmt.Errorf("failed to fetch existing WOD: %w", err)
 				}
+				if !isAdmin && (existingWOD.IsStandard || existingWOD.CreatedBy == nil || *existingWOD.CreatedBy != userID) {
+					preview.ValidationErrors = append(preview.ValidationErrors, fmt.Sprintf("row %d: %q belongs to someone else and was not changed", row.RowNumber, row.Name))
+					preview.SkippedCount++
+					continue
+				}
 
 				// Update fields
 				existingWOD.Source = row.Source
@@ -239,8 +244,8 @@ func (s *ImportService) ConfirmWODImport(csvData io.Reader, userID int64, isAdmi
 			wod.Notes = &row.Notes
 		}
 
-		// Handle created_by
-		if row.CreatedByEmail != "" {
+		// Handle created_by. Only admins may create items on behalf of someone else.
+		if isAdmin && row.CreatedByEmail != "" {
 			user, err := s.userRepo.GetByEmail(row.CreatedByEmail)
 			if err != nil {
 				return nil, fmt.Errorf("failed to fetch user by email: %w", err)
@@ -347,6 +352,11 @@ func (s *ImportService) ConfirmMovementImport(csvData io.Reader, userID int64, i
 				if err != nil {
 					return nil, fmt.Errorf("failed to fetch existing movement: %w", err)
 				}
+				if !isAdmin && (existingMovement.IsStandard || existingMovement.CreatedBy == nil || *existingMovement.CreatedBy != userID) {
+					preview.ValidationErrors = append(preview.ValidationErrors, fmt.Sprintf("row %d: %q belongs to someone else and was not changed", row.RowNumber, row.Name))
+					preview.SkippedCount++
+					continue
+				}
 
 				// Update fields
 				existingMovement.Type = domain.MovementType(row.Type)
@@ -370,8 +380,8 @@ func (s *ImportService) ConfirmMovementImport(csvData io.Reader, userID int64, i
 			IsStandard:  row.IsStandard,
 		}
 
-		// Handle created_by
-		if row.CreatedByEmail != "" {
+		// Handle created_by. Only admins may create items on behalf of someone else.
+		if isAdmin && row.CreatedByEmail != "" {
 			user, err := s.userRepo.GetByEmail(row.CreatedByEmail)
 			if err != nil {
 				return nil, fmt.Errorf("failed to fetch user by email: %w", err)

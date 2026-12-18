@@ -1657,3 +1657,10 @@ func TestNilReceiver_DebugMethods_ReturnDisabledError(t *testing.T) {
 		}
 	})
 }
+
+func TestHeaderValue(t *testing.T) {
+	got := headerValue("Hello\r\nBcc: other@example.com")
+	if got != "Hello Bcc: other@example.com" {
+		t.Errorf("headerValue() = %q", got)
+	}
+}

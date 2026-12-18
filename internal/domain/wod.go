@@ -138,3 +138,12 @@ type UserWorkoutWODRepository interface {
 	// UpdatePRFlag updates the is_pr flag for a user workout WOD
 	UpdatePRFlag(id int64, isPR bool) error
 }
+
+// VisibleTo reports whether a user may read this WOD: standard ones are public,
+// custom ones belong to their creator. Use userID 0 for an anonymous request.
+func (w *WOD) VisibleTo(userID int64, isAdmin bool) bool {
+	if w.IsStandard || isAdmin {
+		return true
+	}
+	return w.CreatedBy != nil && *w.CreatedBy == userID
+}

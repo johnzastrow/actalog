@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"fmt"
+	"html"
 	"log"
 	"strings"
 	"time"
@@ -204,8 +205,25 @@ func (s *AdminNotificationService) buildSubject(event UserEventInfo) string {
 	}
 }
 
+// escapeEvent returns a copy of the event that is safe to place in HTML. Names,
+// emails and change values are entered by users.
+func escapeEvent(event UserEventInfo) UserEventInfo {
+	event.TargetEmail = html.EscapeString(event.TargetEmail)
+	event.TargetName = html.EscapeString(event.TargetName)
+	event.ActorEmail = html.EscapeString(event.ActorEmail)
+	event.ActorName = html.EscapeString(event.ActorName)
+	event.Reason = html.EscapeString(event.Reason)
+	changes := make(map[string][2]string, len(event.Changes))
+	for field, values := range event.Changes {
+		changes[html.EscapeString(field)] = [2]string{html.EscapeString(values[0]), html.EscapeString(values[1])}
+	}
+	event.Changes = changes
+	return event
+}
+
 // buildHTMLBody generates the HTML email body
 func (s *AdminNotificationService) buildHTMLBody(event UserEventInfo) string {
+	event = escapeEvent(event)
 	eventTitle := s.getEventTitle(event.EventType)
 	eventDescription := s.getEventDescription(event)
 	changesHTML := s.buildChangesHTML(event)

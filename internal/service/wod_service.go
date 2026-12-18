@@ -430,6 +430,25 @@ func (s *WODService) Search(query string, limit int) ([]*domain.WOD, error) {
 	return wods, nil
 }
 
+// SearchVisible searches the WODs that a user may read. It filters before
+// applying the limit, so other users' private WODs do not crowd out results.
+func (s *WODService) SearchVisible(query string, limit int, userID int64, isAdmin bool) ([]*domain.WOD, error) {
+	wods, err := s.Search(query, 0)
+	if err != nil {
+		return nil, err
+	}
+	visible := make([]*domain.WOD, 0, limit)
+	for _, wod := range wods {
+		if len(visible) == limit {
+			break
+		}
+		if wod.VisibleTo(userID, isAdmin) {
+			visible = append(visible, wod)
+		}
+	}
+	return visible, nil
+}
+
 // Count returns the total count of WODs
 func (s *WODService) Count(isStandard *bool) (int64, error) {
 	// Count all WODs or filtered by standard status

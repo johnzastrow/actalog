@@ -105,6 +105,8 @@ func (h *UserHandler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 				h.logger.Warn("action=update_profile outcome=failure user_id=%d reason=email_exists email=%s", userID, req.Email)
 			}
 			respondError(w, http.StatusConflict, "Email already in use")
+		case service.ErrInvalidEmail:
+			respondError(w, http.StatusBadRequest, "Invalid email address")
 		case service.ErrUserNotFound:
 			if h.logger != nil {
 				h.logger.Warn("action=update_profile outcome=failure user_id=%d reason=not_found", userID)

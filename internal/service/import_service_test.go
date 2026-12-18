@@ -1440,3 +1440,36 @@ func TestImportService_ConfirmUserWorkoutImport_DefaultWorkoutName(t *testing.T)
 		t.Errorf("ValidWorkouts = %d, want at least 1", result.ValidWorkouts)
 	}
 }
+
+func TestConfirmImport_NonAdminCannotChangeOthersItems(t *testing.T) {
+	owner := int64(1)
+	for _, standard := range []bool{true, false} {
+		wodRepo, movementRepo := newMockWODRepo(), newMockMovementRepo()
+		svc := NewImportService(wodRepo, movementRepo, newMockUserRepo(), newMockUserWorkoutRepo(), newMockUserWorkoutMovementRepo(), newMockUserWorkoutWODRepo())
+
+		createdBy := &owner
+		if standard {
+			createdBy = nil
+		}
+		_ = wodRepo.Create(&domain.WOD{Name: "Target", IsStandard: standard, CreatedBy: createdBy, Source: "Self-recorded", Type: "Self-created", Regime: "AMRAP", ScoreType: "Rounds+Reps", Description: "Original"})
+		_ = movementRepo.Create(&domain.Movement{Name: "Target", IsStandard: standard, CreatedBy: createdBy, Type: "weightlifting", Description: "Original"})
+
+		wodCSV := "name,source,type,regime,score_type,description,url,notes,is_standard,created_by_email\nTarget,Self-recorded,Self-created,AMRAP,Rounds+Reps,Changed,,,false,"
+		result, err := svc.ConfirmWODImport(strings.NewReader(wodCSV), 2, false, false, true)
+		if err != nil || result.UpdatedCount != 0 || result.SkippedCount != 1 {
+			t.Errorf("standard=%v: WOD import = %+v, error %v; want 1 skipped", standard, result, err)
+		}
+		if wod, _ := wodRepo.GetByName("Target"); wod.Description != "Original" {
+			t.Errorf("standard=%v: WOD was overwritten", standard)
+		}
+
+		movementCSV := "name,type,description,is_standard,created_by_email\nTarget,weightlifting,Changed,false,"
+		result2, err := svc.ConfirmMovementImport(strings.NewReader(movementCSV), 2, false, false, true)
+		if err != nil || result2.UpdatedCount != 0 || result2.SkippedCount != 1 {
+			t.Errorf("standard=%v: movement import = %+v, error %v; want 1 skipped", standard, result2, err)
+		}
+		if movement, _ := movementRepo.GetByName("Target"); movement.Description != "Original" {
+			t.Errorf("standard=%v: movement was overwritten", standard)
+		}
+	}
+}

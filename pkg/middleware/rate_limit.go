@@ -1,10 +1,9 @@
 package middleware
 
 import (
-	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
@@ -16,6 +15,8 @@ type RateLimiter struct {
 	limit      int             // Max requests allowed
 	window     time.Duration   // Time window for rate limiting
 	onExceeded func(ip string) // Optional hook called when a limit is exceeded
+
+	trustedProxies []netip.Prefix // Proxies whose forwarding headers are believed
 }
 
 // NewRateLimiter creates a new rate limiter
@@ -38,6 +39,12 @@ func (rl *RateLimiter) OnExceeded(fn func(ip string)) {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 	rl.onExceeded = fn
+}
+
+// TrustProxies sets the proxies whose forwarding headers identify the client.
+// Call it before the limiter starts serving requests.
+func (rl *RateLimiter) TrustProxies(prefixes []netip.Prefix) {
+	rl.trustedProxies = prefixes
 }
 
 // Allow checks if a request from the given IP should be allowed
@@ -133,7 +140,7 @@ func RateLimit(limiter *RateLimiter) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// Extract IP address
-			ip := getIP(r)
+			ip := clientIP(r, limiter.trustedProxies)
 
 			// Check if request is allowed
 			if !limiter.Allow(ip) {
@@ -161,30 +168,6 @@ func RateLimit(limiter *RateLimiter) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		})
 	}
-}
-
-// getIP extracts the client IP address from the request.
-// X-Forwarded-For may contain a comma-separated list; the leftmost entry is
-// the original client. RemoteAddr includes a port that is stripped.
-func getIP(r *http.Request) string {
-	// X-Forwarded-For: client, proxy1, proxy2 — take the leftmost (original client)
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		if i := strings.IndexByte(xff, ','); i != -1 {
-			return strings.TrimSpace(xff[:i])
-		}
-		return strings.TrimSpace(xff)
-	}
-
-	// X-Real-IP set by nginx and similar proxies
-	if xri := r.Header.Get("X-Real-IP"); xri != "" {
-		return strings.TrimSpace(xri)
-	}
-
-	// RemoteAddr is "host:port" — strip the port
-	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-		return host
-	}
-	return r.RemoteAddr
 }
 
 // formatRetryAfter formats duration as seconds for Retry-After header

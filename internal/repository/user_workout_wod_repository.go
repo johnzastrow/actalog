@@ -163,14 +163,20 @@ func (r *UserWorkoutWODRepository) GetByID(id int64) (*domain.UserWorkoutWOD, er
 	return uww, nil
 }
 
-// GetByUserWorkoutID retrieves all WODs for a specific logged workout
+// GetByUserWorkoutID retrieves all WODs for a specific logged workout. The text of
+// another user's private WOD is left out, because a workout can link any WOD by ID.
 func (r *UserWorkoutWODRepository) GetByUserWorkoutID(userWorkoutID int64) ([]*domain.UserWorkoutWOD, error) {
 	query := rebindQuery(`
 		SELECT uww.id, uww.user_workout_id, uww.wod_id, uww.score_type, uww.score_value, uww.time_seconds, uww.rounds, uww.reps, uww.weight,
 		       uww.notes, uww.rpe, uww.order_index, uww.created_at, uww.updated_at,
-		       w.id as wod_id, w.name, w.source, w.type, w.regime, w.score_type as wod_score_type, w.description, w.url, w.notes as wod_notes, w.is_standard, w.created_by, w.created_at, w.updated_at
+		       w.id as wod_id, w.name, w.source, w.type, w.regime, w.score_type as wod_score_type,
+		       CASE WHEN w.is_standard = true OR w.created_by = uw.user_id THEN w.description ELSE '' END as wod_description,
+		       CASE WHEN w.is_standard = true OR w.created_by = uw.user_id THEN w.url ELSE NULL END as wod_url,
+		       CASE WHEN w.is_standard = true OR w.created_by = uw.user_id THEN w.notes ELSE NULL END as wod_notes,
+		       w.is_standard, w.created_by, w.created_at, w.updated_at
 		FROM user_workout_wods uww
 		JOIN wods w ON uww.wod_id = w.id
+		JOIN user_workouts uw ON uww.user_workout_id = uw.id
 		WHERE uww.user_workout_id = ?
 		ORDER BY uww.order_index`)
 

@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { shallowMount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import LogWorkoutView from './LogWorkoutView.vue'
+import { useSettingsStore } from '@/stores/settings'
+import { getTodayInTimezone } from '@/utils/timezone'
 
 // Mock axios
 vi.mock('@/utils/axios', () => ({
@@ -205,9 +207,8 @@ describe('LogWorkoutView', () => {
       await flushPromises()
 
       const vm = wrapper.vm
-      // Use local date format to match component's getTodayDate()
-      const now = new Date()
-      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+      // The component uses the user's timezone setting, not the machine's
+      const today = getTodayInTimezone(useSettingsStore().timezone)
 
       expect(vm.workoutDate).toBe(today)
     })
