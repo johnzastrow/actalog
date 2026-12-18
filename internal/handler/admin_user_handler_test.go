@@ -532,7 +532,7 @@ func createTestAdminUserService() *service.AdminUserService {
 	mockAuditLogRepo := NewMockAuditLogRepository()
 	mockEmailService := NewMockEmailService()
 	auditLogService := service.NewAuditLogService(mockAuditLogRepo)
-	return service.NewAdminUserService(
+	svc := service.NewAdminUserService(
 		mockUserRepo,
 		mockRefreshTokenRepo,
 		mockEmailService,
@@ -540,6 +540,8 @@ func createTestAdminUserService() *service.AdminUserService {
 		createTestLogger(),
 		"http://localhost:3000",
 	)
+	svc.SetAccountTokenRepository(emptyTokenRepo{})
+	return svc
 }
 
 // createTestAdminUserServiceWithProtectedUser returns an AdminUserService whose
@@ -558,7 +560,7 @@ func createTestAdminUserServiceWithProtectedUser() *service.AdminUserService {
 	mockAuditLogRepo := NewMockAuditLogRepository()
 	mockEmailService := NewMockEmailService()
 	auditLogService := service.NewAuditLogService(mockAuditLogRepo)
-	return service.NewAdminUserService(
+	svc := service.NewAdminUserService(
 		mockUserRepo,
 		mockRefreshTokenRepo,
 		mockEmailService,
@@ -566,6 +568,8 @@ func createTestAdminUserServiceWithProtectedUser() *service.AdminUserService {
 		createTestLogger(),
 		"http://localhost:3000",
 	)
+	svc.SetAccountTokenRepository(emptyTokenRepo{})
+	return svc
 }
 
 // TestAdminUserHandler_UpdateProfile_HappyPath — PATCH with correct updated_at → 200.

@@ -590,10 +590,6 @@ func TestUserRepository_AccountDisabling(t *testing.T) {
 	})
 }
 
-// NOTE: GetByResetToken and GetByVerificationToken are stub implementations
-// that always return nil - they use separate token tables in the actual implementation.
-// Tests for these would just verify they return nil, so we skip testing them.
-
 func TestUserRepository_ListAdmins(t *testing.T) {
 	db, cleanup, err := SetupTestDB()
 	if err != nil {

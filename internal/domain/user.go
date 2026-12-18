@@ -7,19 +7,15 @@ import (
 
 // User represents a user in the system
 type User struct {
-	ID                         int64      `json:"id" db:"id"`
-	Email                      string     `json:"email" db:"email"`
-	PasswordHash               string     `json:"-" db:"password_hash"` // Never serialize password
-	Name                       string     `json:"name" db:"name"`
-	ProfileImage               *string    `json:"profile_image,omitempty" db:"profile_image"`
-	Birthday                   *time.Time `json:"birthday,omitempty" db:"birthday"`
-	Role                       string     `json:"role" db:"role"` // user, admin
-	EmailVerified              bool       `json:"email_verified" db:"email_verified"`
-	EmailVerifiedAt            *time.Time `json:"email_verified_at,omitempty" db:"email_verified_at"`
-	VerificationToken          *string    `json:"-" db:"verification_token"` // Never serialize verification token
-	VerificationTokenExpiresAt *time.Time `json:"-" db:"verification_token_expires_at"`
-	ResetToken                 *string    `json:"-" db:"reset_token"` // Never serialize reset token
-	ResetTokenExpiresAt        *time.Time `json:"-" db:"reset_token_expires_at"`
+	ID              int64      `json:"id" db:"id"`
+	Email           string     `json:"email" db:"email"`
+	PasswordHash    string     `json:"-" db:"password_hash"` // Never serialize password
+	Name            string     `json:"name" db:"name"`
+	ProfileImage    *string    `json:"profile_image,omitempty" db:"profile_image"`
+	Birthday        *time.Time `json:"birthday,omitempty" db:"birthday"`
+	Role            string     `json:"role" db:"role"` // user, admin
+	EmailVerified   bool       `json:"email_verified" db:"email_verified"`
+	EmailVerifiedAt *time.Time `json:"email_verified_at,omitempty" db:"email_verified_at"`
 
 	// Security fields (account lockout and disable)
 	FailedLoginAttempts int        `json:"-" db:"failed_login_attempts"`           // Don't expose to client
@@ -58,8 +54,6 @@ type UserRepository interface {
 	Create(user *User) error
 	GetByID(id int64) (*User, error)
 	GetByEmail(email string) (*User, error)
-	GetByResetToken(token string) (*User, error)
-	GetByVerificationToken(token string) (*User, error)
 	Update(user *User) error
 	UpdatePassword(userID int64, hashedPassword string) error
 	Delete(id int64) error

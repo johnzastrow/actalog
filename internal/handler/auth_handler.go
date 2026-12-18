@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/johnzastrow/actalog/internal/service"
@@ -232,8 +233,9 @@ func (h *AuthHandler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 	// Request password reset (always succeeds for security)
 	err := h.userService.RequestPasswordReset(req.Email)
 	if err != nil {
-		// Log error but don't reveal to user
-		// In production, this should use proper logging
+		if h.logger != nil {
+			h.logger.Error("action=forgot_password outcome=failure error=%v", err)
+		}
 		respondError(w, http.StatusInternalServerError, "Failed to process request")
 		return
 	}
@@ -271,12 +273,17 @@ func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 	// Reset password (policy enforced in service layer)
 	err := h.userService.ResetPassword(req.Token, req.NewPassword)
 	if err != nil {
-		switch err {
-		case service.ErrInvalidResetToken:
-			respondError(w, http.StatusBadRequest, "Invalid reset token")
-		case service.ErrResetTokenExpired:
-			respondError(w, http.StatusBadRequest, "Reset token has expired. Please request a new one")
+		switch {
+		case errors.Is(err, service.ErrInvalidResetToken):
+			respondError(w, http.StatusBadRequest, "This reset link is invalid or was already used. Please request a new one")
+		case errors.Is(err, service.ErrResetTokenExpired):
+			respondError(w, http.StatusBadRequest, "This reset link has expired. Please request a new one")
+		case errors.Is(err, service.ErrWeakPassword):
+			respondError(w, http.StatusBadRequest, err.Error())
 		default:
+			if h.logger != nil {
+				h.logger.Error("action=reset_password outcome=failure error=%v", err)
+			}
 			respondError(w, http.StatusInternalServerError, "Failed to reset password")
 		}
 		return
@@ -299,37 +306,43 @@ type VerifyEmailRequest struct {
 // @Tags         auth
 // @Accept       json
 // @Produce      json
-// @Param        token query string true "Verification token from email"
+// @Param        request body VerifyEmailRequest true "Verification token from email"
 // @Success      200 {object} MessageResponse "Email verified successfully"
 // @Failure      400 {object} ErrorResponse "Invalid or expired token, or already verified"
 // @Failure      500 {object} ErrorResponse "Failed to verify email"
-// @Router       /auth/verify-email [get]
+// @Router       /auth/verify-email [post]
 func (h *AuthHandler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
-	// Get token from query parameter
-	token := r.URL.Query().Get("token")
-	if token == "" {
+	var req VerifyEmailRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		respondError(w, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+	if req.Token == "" {
 		respondError(w, http.StatusBadRequest, "Verification token is required")
 		return
 	}
 
 	// Verify email
-	err := h.userService.VerifyEmail(token)
+	err := h.userService.VerifyEmail(req.Token)
 	if err != nil {
 		switch err {
 		case service.ErrInvalidVerificationToken:
-			respondError(w, http.StatusBadRequest, "Invalid verification token")
+			respondError(w, http.StatusBadRequest, "This verification link is invalid or was already used. Please request a new one")
 		case service.ErrVerificationTokenExpired:
-			respondError(w, http.StatusBadRequest, "Verification token has expired. Please request a new one")
+			respondError(w, http.StatusBadRequest, "This verification link has expired. Please request a new one")
 		case service.ErrEmailAlreadyVerified:
 			respondError(w, http.StatusBadRequest, "Email is already verified")
 		default:
+			if h.logger != nil {
+				h.logger.Error("action=verify_email outcome=failure error=%v", err)
+			}
 			respondError(w, http.StatusInternalServerError, "Failed to verify email")
 		}
 		return
 	}
 
 	respondJSON(w, http.StatusOK, MessageResponse{
-		Message: "Email verified successfully. You can now login",
+		Message: "Email verified successfully",
 	})
 }
 
@@ -347,7 +360,7 @@ type ResendVerificationRequest struct {
 // @Produce      json
 // @Param        request body ResendVerificationRequest true "Email address"
 // @Success      200 {object} MessageResponse "Verification email sent if applicable"
-// @Failure      400 {object} ErrorResponse "Invalid request or already verified"
+// @Failure      400 {object} ErrorResponse "Invalid request"
 // @Failure      500 {object} ErrorResponse "Failed to resend verification email"
 // @Router       /auth/resend-verification [post]
 func (h *AuthHandler) ResendVerification(w http.ResponseWriter, r *http.Request) {
@@ -366,9 +379,8 @@ func (h *AuthHandler) ResendVerification(w http.ResponseWriter, r *http.Request)
 	// Resend verification email
 	err := h.userService.ResendVerificationEmail(req.Email)
 	if err != nil {
-		if err == service.ErrEmailAlreadyVerified {
-			respondError(w, http.StatusBadRequest, "Email is already verified")
-			return
+		if h.logger != nil {
+			h.logger.Error("action=resend_verification outcome=failure error=%v", err)
 		}
 		respondError(w, http.StatusInternalServerError, "Failed to resend verification email")
 		return

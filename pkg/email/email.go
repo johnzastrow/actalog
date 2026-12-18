@@ -330,7 +330,7 @@ func (s *Service) SendPasswordResetEmail(to, resetURL string) error {
             <p><strong>If you didn't request this password reset, you can safely ignore this email.</strong></p>
         </div>
         <div class="footer">
-            <p>&copy; 2024 ActaLog. All rights reserved.</p>
+            <p>ActaLog</p>
             <p>This is an automated email. Please do not reply.</p>
         </div>
     </div>
@@ -373,18 +373,18 @@ func (s *Service) SendVerificationEmail(to, verifyURL string) error {
             <h1>ActaLog</h1>
         </div>
         <div class="content">
-            <h2>Welcome to ActaLog!</h2>
-            <p>Thanks for signing up! Please verify your email address to get started.</p>
+            <h2>Verify your email address</h2>
+            <p>This address was given for an ActaLog account. Please confirm that it is yours.</p>
             <p>Click the button below to verify your email. This link will expire in 24 hours.</p>
             <p style="text-align: center; margin: 30px 0;">
                 <a href="%s" class="button">Verify Email</a>
             </p>
             <p>Or copy and paste this URL into your browser:</p>
             <p style="word-break: break-all; background-color: white; padding: 10px; border-radius: 4px;">%s</p>
-            <p><strong>If you didn't create an ActaLog account, you can safely ignore this email.</strong></p>
+            <p><strong>If you don't have an ActaLog account, you can safely ignore this email.</strong></p>
         </div>
         <div class="footer">
-            <p>&copy; 2024 ActaLog. All rights reserved.</p>
+            <p>ActaLog</p>
             <p>This is an automated email. Please do not reply.</p>
         </div>
     </div>
@@ -478,7 +478,7 @@ func (s *Service) SendWelcomeEmail(to, userName, appURL string) error {
             <p><strong>Happy training! 💪</strong></p>
         </div>
         <div class="footer">
-            <p>&copy; 2024 ActaLog. All rights reserved.</p>
+            <p>ActaLog</p>
             <p>This is an automated welcome email from ActaLog.</p>
         </div>
     </div>
@@ -873,7 +873,7 @@ func (s *Service) SendTestEmail(to string) SendResult {
             <p>If you received this email, your email configuration is working correctly.</p>
         </div>
         <div class="footer">
-            <p>&copy; 2024 ActaLog. All rights reserved.</p>
+            <p>ActaLog</p>
             <p>This is an automated test email.</p>
         </div>
     </div>

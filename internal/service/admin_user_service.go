@@ -78,6 +78,7 @@ type AdminUserService struct {
 	auditLogService  AdminAuditLogger
 	log              AdminGuardLogger
 	appURL           string // Base URL for verification and reset links (e.g. "https://app.example.com")
+	tokens           accountTokens
 }
 
 // NewAdminUserService constructs an AdminUserService with all required dependencies.
@@ -100,6 +101,12 @@ func NewAdminUserService(
 		log:              log,
 		appURL:           appURL,
 	}
+}
+
+// SetAccountTokenRepository sets the store for password-reset and
+// email-verification tokens. Without it those features report errors.
+func (s *AdminUserService) SetAccountTokenRepository(repo domain.AccountTokenRepository) {
+	s.tokens = accountTokens{repo: repo}
 }
 
 // ensureNotProtected is the L2 defence layer. It loads the target user and
@@ -356,23 +363,12 @@ func (s *AdminUserService) UpdateProfile(
 
 	// Email-change side-effects: store verification token and send email.
 	if emailChanged {
-		token, genErr := generateVerificationToken()
-		if genErr != nil {
-			// Non-fatal: log and continue; the profile update already succeeded.
-			s.log.Error("AdminUserService.UpdateProfile: generateVerificationToken: %v", genErr)
-		} else {
-			expiresAt := time.Now().Add(24 * time.Hour)
-			user.VerificationToken = &token
-			user.VerificationTokenExpiresAt = &expiresAt
-			// Best-effort persist of the token; failure is non-fatal.
-			if updateErr := s.userRepo.Update(user); updateErr != nil {
-				s.log.Error("AdminUserService.UpdateProfile: failed to store verification token: %v", updateErr)
-			} else {
-				verifyURL := fmt.Sprintf("%s/verify-email?token=%s", s.appURL, token)
-				if sendErr := s.emailService.SendVerificationEmail(user.Email, verifyURL); sendErr != nil {
-					s.log.Error("AdminUserService.UpdateProfile: SendVerificationEmail: %v", sendErr)
-				}
-			}
+		// Non-fatal: the profile update already succeeded.
+		token, issueErr := s.tokens.issue(user, domain.TokenPurposeEmailVerification)
+		if issueErr != nil {
+			s.log.Error("AdminUserService.UpdateProfile: failed to store verification token: %v", issueErr)
+		} else if sendErr := s.emailService.SendVerificationEmail(user.Email, verifyEmailURL(s.appURL, token)); sendErr != nil {
+			s.log.Error("AdminUserService.UpdateProfile: SendVerificationEmail: %v", sendErr)
 		}
 
 		details := map[string]interface{}{"old": oldEmail, "new": user.Email}
@@ -402,7 +398,7 @@ func (s *AdminUserService) UpdateProfile(
 // ForcePasswordReset triggers a password-reset flow for a target user:
 //
 //  1. L2 protected-user check.
-//  2. Generate a reset token and persist it on the user row (via Update).
+//  2. Issue a reset token (only its hash is stored).
 //  3. Send the password-reset email.
 //  4. Revoke all the user's refresh tokens.
 //  5. Write a password_reset_forced_by_admin audit event.
@@ -420,24 +416,11 @@ func (s *AdminUserService) ForcePasswordReset(actorID, targetID int64) error {
 		return fmt.Errorf("ForcePasswordReset: user %d: %w", targetID, ErrUserNotFound)
 	}
 
-	// Generate and persist the reset token.
-	token, err := generateResetToken()
+	token, err := s.tokens.issue(user, domain.TokenPurposePasswordReset)
 	if err != nil {
-		return fmt.Errorf("ForcePasswordReset: generateResetToken: %w", err)
+		return fmt.Errorf("ForcePasswordReset: issue reset token: %w", err)
 	}
-	expiresAt := time.Now().Add(1 * time.Hour)
-	user.ResetToken = &token
-	user.ResetTokenExpiresAt = &expiresAt
-	user.UpdatedAt = time.Now().UTC()
-
-	if err := s.userRepo.Update(user); err != nil {
-		return fmt.Errorf("ForcePasswordReset: save reset token: %w", err)
-	}
-
-	// Build the full reset URL — matches the format used by UserService.RequestPasswordReset
-	// so admin-triggered reset emails are indistinguishable from user-self-service ones.
-	resetURL := fmt.Sprintf("%s/reset-password/%s", s.appURL, token)
-	if err := s.emailService.SendPasswordResetEmail(user.Email, resetURL); err != nil {
+	if err := s.emailService.SendPasswordResetEmail(user.Email, passwordResetURL(s.appURL, token)); err != nil {
 		return fmt.Errorf("ForcePasswordReset: SendPasswordResetEmail: %w", err)
 	}
 
@@ -519,6 +502,13 @@ func (s *AdminUserService) SetPassword(actorID, targetID int64, newPassword stri
 	if revokeErr := s.refreshTokenRepo.RevokeAllForUser(targetID); revokeErr != nil {
 		s.log.Error("[WARN] SetPassword: RevokeAllForUser(%d) failed: %v", targetID, revokeErr)
 		revokeOK = false
+	}
+
+	// A reset link that is still unused must not outlive the old password.
+	if s.tokens.repo != nil {
+		if delErr := s.tokens.repo.DeleteForUser(targetID, domain.TokenPurposePasswordReset); delErr != nil {
+			s.log.Error("[WARN] SetPassword: discard reset links for %d failed: %v", targetID, delErr)
+		}
 	}
 
 	// 7. Audit. Never include the password / hash / plaintext in details.

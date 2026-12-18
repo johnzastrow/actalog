@@ -81,6 +81,9 @@
                 <v-icon size="small" class="mr-1">mdi-arrow-left</v-icon>
                 Back to Sign In
               </router-link>
+              <router-link v-if="errorMessage" to="/forgot-password" class="text-decoration-none ml-4">
+                Request a new link
+              </router-link>
             </div>
           </v-card-text>
         </v-card>
@@ -91,10 +94,11 @@
 
 <script setup>
 import { ref, onMounted } from 'vue'
-import { useRoute } from 'vue-router'
 import axios from '@/utils/axios'
+import { useAuthStore } from '@/stores/auth'
+import { takeLinkToken } from '@/utils/linkToken'
 
-const route = useRoute()
+const authStore = useAuthStore()
 
 const newPassword = ref('')
 const confirmPassword = ref('')
@@ -106,8 +110,7 @@ const errorMessage = ref('')
 const token = ref('')
 
 onMounted(() => {
-  // Get token from URL parameter
-  token.value = route.params.token || ''
+  token.value = takeLinkToken()
 
   if (!token.value) {
     errorMessage.value = 'Invalid reset link. Please request a new password reset.'
@@ -142,6 +145,11 @@ const handleSubmit = async () => {
 
     successMessage.value = response.data.message || 'Password has been reset successfully. You can now sign in with your new password.'
     resetSuccess.value = true
+
+    // The server ended the saved sessions, so sign out here too
+    if (authStore.isAuthenticated) {
+      await authStore.logout()
+    }
   } catch (error) {
     if (error.response?.data?.message) {
       errorMessage.value = error.response.data.message

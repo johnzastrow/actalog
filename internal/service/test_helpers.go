@@ -1637,24 +1637,6 @@ func (m *mockUserRepo) GetByEmail(email string) (*domain.User, error) {
 	return nil, nil
 }
 
-func (m *mockUserRepo) GetByResetToken(token string) (*domain.User, error) {
-	for _, user := range m.users {
-		if user.ResetToken != nil && *user.ResetToken == token {
-			return user, nil
-		}
-	}
-	return nil, nil
-}
-
-func (m *mockUserRepo) GetByVerificationToken(token string) (*domain.User, error) {
-	for _, user := range m.users {
-		if user.VerificationToken != nil && *user.VerificationToken == token {
-			return user, nil
-		}
-	}
-	return nil, nil
-}
-
 func (m *mockUserRepo) Update(user *domain.User) error {
 	if m.updateError != nil {
 		return m.updateError

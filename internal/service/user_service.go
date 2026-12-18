@@ -20,6 +20,7 @@ var (
 	ErrInvalidCredentials       = errors.New("invalid credentials")
 	ErrEmailAlreadyExists       = errors.New("email already exists")
 	ErrRegistrationClosed       = errors.New("registration is closed")
+	ErrWeakPassword             = errors.New("password is too weak")
 	ErrInvalidResetToken        = errors.New("invalid or expired reset token")
 	ErrResetTokenExpired        = errors.New("reset token has expired")
 	ErrInvalidVerificationToken = errors.New("invalid or expired verification token")
@@ -51,6 +52,9 @@ type UserService struct {
 	// Security configuration
 	maxLoginAttempts int
 	lockoutDuration  time.Duration
+
+	tokens accountTokens
+	async  func(func()) // runs work that must not delay or change a response
 }
 
 // NewUserService creates a new user service
@@ -83,7 +87,14 @@ func NewUserService(
 		requireVerification:  requireVerification,
 		maxLoginAttempts:     maxLoginAttempts,
 		lockoutDuration:      lockoutDuration,
+		async:                func(f func()) { go f() },
 	}
+}
+
+// SetAccountTokenRepository sets the store for password-reset and
+// email-verification tokens. Without it those features report errors.
+func (s *UserService) SetAccountTokenRepository(repo domain.AccountTokenRepository) {
+	s.tokens = accountTokens{repo: repo}
 }
 
 // SetAdminNotificationService sets the admin notification service
@@ -206,32 +217,10 @@ func (s *UserService) Register(name, email, password string) (*domain.User, stri
 		}
 	}
 
-	// Generate verification token if email verification is required
 	if s.requireVerification && s.emailService != nil {
-		verificationToken, err := generateVerificationToken()
-		if err != nil {
-			return nil, "", fmt.Errorf("failed to generate verification token: %w", err)
-		}
-
-		// Set token expiration (24 hours from now)
-		expiresAt := time.Now().Add(24 * time.Hour)
-		user.VerificationToken = &verificationToken
-		user.VerificationTokenExpiresAt = &expiresAt
-		user.EmailVerified = false
-
-		// Update user with verification token
-		err = s.userRepo.Update(user)
-		if err != nil {
-			return nil, "", fmt.Errorf("failed to save verification token: %w", err)
-		}
-
-		// Send verification email
-		verifyURL := fmt.Sprintf("%s/verify-email?token=%s", s.appURL, verificationToken)
-		err = s.emailService.SendVerificationEmail(user.Email, verifyURL)
-		if err != nil {
-			// Log error but don't fail registration
-			fmt.Printf("warning: failed to send verification email: %v\n", err)
-		}
+		// The account starts unverified. A failed email does not undo the
+		// registration; the user can ask for another one.
+		s.async(func() { s.sendVerificationLink(user.ID, false) })
 	} else {
 		// If email verification is not required, auto-verify the user
 		user.EmailVerified = true
@@ -405,150 +394,150 @@ func (s *UserService) ValidateToken(tokenString string) (*auth.Claims, error) {
 	return claims, nil
 }
 
-// RequestPasswordReset generates a reset token and sends reset email
+// RequestPasswordReset emails a reset link if the address belongs to an active
+// account. The outcome never depends on that: the work happens in the background
+// and failures are only logged, so neither the response nor its timing tells a
+// visitor which addresses are registered.
 func (s *UserService) RequestPasswordReset(email string) error {
-	// Get user by email
 	user, err := s.userRepo.GetByEmail(email)
 	if err != nil {
 		return fmt.Errorf("failed to get user: %w", err)
 	}
-
-	// Silently succeed if user doesn't exist (security best practice)
-	// Don't reveal whether email exists in database
-	if user == nil {
+	if user == nil || user.AccountDisabled {
 		return nil
 	}
 
-	// Generate secure random token
-	token, err := generateResetToken()
-	if err != nil {
-		return fmt.Errorf("failed to generate reset token: %w", err)
-	}
-
-	// Set token expiration (1 hour from now)
-	expiresAt := time.Now().Add(1 * time.Hour)
-
-	// Update user with reset token
-	user.ResetToken = &token
-	user.ResetTokenExpiresAt = &expiresAt
-
-	err = s.userRepo.Update(user)
-	if err != nil {
-		return fmt.Errorf("failed to save reset token: %w", err)
-	}
-
-	// Send password reset email
-	if s.emailService != nil {
-		resetURL := fmt.Sprintf("%s/reset-password/%s", s.appURL, token)
-		err = s.emailService.SendPasswordResetEmail(user.Email, resetURL)
+	s.async(func() {
+		recent, err := s.tokens.sentRecently(user.ID, domain.TokenPurposePasswordReset)
 		if err != nil {
-			return fmt.Errorf("failed to send reset email: %w", err)
+			fmt.Printf("warning: password reset for user %d: %v\n", user.ID, err)
+			return
 		}
-	}
-
+		if recent {
+			return
+		}
+		token, err := s.tokens.issue(user, domain.TokenPurposePasswordReset)
+		if err != nil {
+			fmt.Printf("warning: password reset for user %d: %v\n", user.ID, err)
+			return
+		}
+		if s.emailService == nil {
+			return
+		}
+		if err := s.emailService.SendPasswordResetEmail(user.Email, passwordResetURL(s.appURL, token)); err != nil {
+			fmt.Printf("warning: failed to send password reset email to user %d: %v\n", user.ID, err)
+		}
+	})
 	return nil
 }
 
-// ResetPassword validates reset token and updates password
+// ResetPassword sets a new password using the token from a reset link
 func (s *UserService) ResetPassword(token, newPassword string) error {
-	// Get user by reset token
-	user, err := s.userRepo.GetByResetToken(token)
+	record, err := s.tokens.find(token, domain.TokenPurposePasswordReset)
 	if err != nil {
-		return fmt.Errorf("failed to get user: %w", err)
+		return fmt.Errorf("failed to look up reset token: %w", err)
 	}
-	if user == nil {
+	if record == nil {
 		return ErrInvalidResetToken
 	}
-
-	// Check if token is expired
-	if user.ResetTokenExpiresAt == nil || time.Now().After(*user.ResetTokenExpiresAt) {
+	if time.Now().After(record.ExpiresAt) {
 		return ErrResetTokenExpired
 	}
 
-	// Validate new password against policy
-	if err := validatePassword(newPassword); err != nil {
-		return err
+	user, err := s.userRepo.GetByID(record.UserID)
+	if err != nil {
+		return fmt.Errorf("failed to get user: %w", err)
+	}
+	// A link sent to an address the account no longer uses must not work.
+	if user == nil || user.AccountDisabled || user.Email != record.Email {
+		return ErrInvalidResetToken
 	}
 
-	// Hash new password
+	// Check the password before using up the link, so a typo does not cost the
+	// user another email.
+	if err := validatePassword(newPassword); err != nil {
+		return fmt.Errorf("%w: %w", ErrWeakPassword, err)
+	}
 	hashedPassword, err := auth.HashPassword(newPassword)
 	if err != nil {
 		return fmt.Errorf("failed to hash password: %w", err)
 	}
 
-	// Update password and clear reset token
-	user.PasswordHash = hashedPassword
-	user.ResetToken = nil
-	user.ResetTokenExpiresAt = nil
-
-	err = s.userRepo.Update(user)
+	consumed, err := s.tokens.repo.Consume(record.ID)
 	if err != nil {
+		return fmt.Errorf("failed to use reset token: %w", err)
+	}
+	if !consumed {
+		return ErrInvalidResetToken
+	}
+	if err := s.userRepo.UpdatePassword(user.ID, hashedPassword); err != nil {
 		return fmt.Errorf("failed to update password: %w", err)
 	}
 	s.endSessions(user.ID)
 
-	// Log the password reset
+	// Whoever controls the mailbox has proved it, so lift a lockout caused by
+	// earlier wrong guesses.
+	if err := s.userRepo.UnlockAccount(user.ID); err != nil {
+		fmt.Printf("warning: failed to unlock account %d after password reset: %v\n", user.ID, err)
+	}
+
 	if s.auditLogService != nil {
 		details := map[string]interface{}{
 			"email": user.Email,
 		}
-		s.auditLogService.LogEvent(domain.EventPasswordReset, &user.ID, &user.ID, nil, nil, details)
+		if err := s.auditLogService.LogEvent(domain.EventPasswordReset, &user.ID, &user.ID, nil, nil, details); err != nil {
+			fmt.Printf("warning: failed to audit password reset for user %d: %v\n", user.ID, err)
+		}
 	}
 
 	return nil
 }
 
-// generateResetToken generates a cryptographically secure random token
-func generateResetToken() (string, error) {
-	bytes := make([]byte, 32) // 32 bytes = 256 bits
-	if _, err := rand.Read(bytes); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(bytes), nil
-}
-
-// generateVerificationToken generates a cryptographically secure random token for email verification
-func generateVerificationToken() (string, error) {
-	bytes := make([]byte, 32) // 32 bytes = 256 bits
-	if _, err := rand.Read(bytes); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(bytes), nil
-}
-
-// VerifyEmail validates verification token and marks email as verified
+// VerifyEmail marks an email address as verified using the token from a link
 func (s *UserService) VerifyEmail(token string) error {
-	// Get user by verification token
-	user, err := s.userRepo.GetByVerificationToken(token)
+	record, err := s.tokens.find(token, domain.TokenPurposeEmailVerification)
+	if err != nil {
+		return fmt.Errorf("failed to look up verification token: %w", err)
+	}
+	if record == nil {
+		return ErrInvalidVerificationToken
+	}
+	if time.Now().After(record.ExpiresAt) {
+		return ErrVerificationTokenExpired
+	}
+
+	user, err := s.userRepo.GetByID(record.UserID)
 	if err != nil {
 		return fmt.Errorf("failed to get user: %w", err)
 	}
-	if user == nil {
+	// The link proves control of the address it was sent to, not of a newer one.
+	if user == nil || user.AccountDisabled || user.Email != record.Email {
 		return ErrInvalidVerificationToken
 	}
-
-	// Check if already verified
 	if user.EmailVerified {
 		return ErrEmailAlreadyVerified
 	}
 
-	// Check if token is expired
-	if user.VerificationTokenExpiresAt == nil || time.Now().After(*user.VerificationTokenExpiresAt) {
-		return ErrVerificationTokenExpired
+	consumed, err := s.tokens.repo.Consume(record.ID)
+	if err != nil {
+		return fmt.Errorf("failed to use verification token: %w", err)
+	}
+	if !consumed {
+		return ErrInvalidVerificationToken
 	}
 
-	// Mark email as verified and clear verification token
 	user.EmailVerified = true
 	now := time.Now()
 	user.EmailVerifiedAt = &now
-	user.VerificationToken = nil
-	user.VerificationTokenExpiresAt = nil
-
-	err = s.userRepo.Update(user)
-	if err != nil {
+	if err := s.userRepo.Update(user); err != nil {
 		return fmt.Errorf("failed to update user: %w", err)
 	}
 
+	if s.auditLogService != nil {
+		if err := s.auditLogService.LogEmailVerified(user.ID, user.Email); err != nil {
+			fmt.Printf("warning: failed to audit email verification for user %d: %v\n", user.ID, err)
+		}
+	}
 	return nil
 }
 
@@ -596,51 +585,47 @@ func (s *UserService) ChangePassword(userID int64, oldPassword, newPassword stri
 	return nil
 }
 
-// ResendVerificationEmail resends verification email to a user
+// ResendVerificationEmail emails a new verification link if the address belongs to
+// an unverified account. Like RequestPasswordReset, it gives no sign of whether
+// the address is registered.
 func (s *UserService) ResendVerificationEmail(email string) error {
-	// Get user by email
 	user, err := s.userRepo.GetByEmail(email)
 	if err != nil {
 		return fmt.Errorf("failed to get user: %w", err)
 	}
-
-	// Silently succeed if user doesn't exist (security best practice)
-	if user == nil {
+	if user == nil || user.AccountDisabled || user.EmailVerified {
 		return nil
 	}
-
-	// Return error if already verified
-	if user.EmailVerified {
-		return ErrEmailAlreadyVerified
-	}
-
-	// Generate new verification token
-	verificationToken, err := generateVerificationToken()
-	if err != nil {
-		return fmt.Errorf("failed to generate verification token: %w", err)
-	}
-
-	// Set token expiration (24 hours from now)
-	expiresAt := time.Now().Add(24 * time.Hour)
-	user.VerificationToken = &verificationToken
-	user.VerificationTokenExpiresAt = &expiresAt
-
-	// Update user with new verification token
-	err = s.userRepo.Update(user)
-	if err != nil {
-		return fmt.Errorf("failed to save verification token: %w", err)
-	}
-
-	// Send verification email
-	if s.emailService != nil {
-		verifyURL := fmt.Sprintf("%s/verify-email?token=%s", s.appURL, verificationToken)
-		err = s.emailService.SendVerificationEmail(user.Email, verifyURL)
-		if err != nil {
-			return fmt.Errorf("failed to send verification email: %w", err)
-		}
-	}
-
+	s.async(func() { s.sendVerificationLink(user.ID, true) })
 	return nil
+}
+
+// sendVerificationLink emails a verification link to the user's current address.
+// Failures are logged: the user can always ask for another link.
+func (s *UserService) sendVerificationLink(userID int64, cooldown bool) {
+	err := func() error {
+		user, err := s.userRepo.GetByID(userID)
+		if err != nil {
+			return err
+		}
+		if user == nil || user.EmailVerified || s.emailService == nil {
+			return nil
+		}
+		if cooldown {
+			recent, err := s.tokens.sentRecently(userID, domain.TokenPurposeEmailVerification)
+			if err != nil || recent {
+				return err
+			}
+		}
+		token, err := s.tokens.issue(user, domain.TokenPurposeEmailVerification)
+		if err != nil {
+			return err
+		}
+		return s.emailService.SendVerificationEmail(user.Email, verifyEmailURL(s.appURL, token))
+	}()
+	if err != nil {
+		fmt.Printf("warning: failed to send verification email to user %d: %v\n", userID, err)
+	}
 }
 
 // CreateRefreshToken creates a new refresh token for a user
@@ -736,6 +721,12 @@ func (s *UserService) RevokeRefreshToken(tokenStr string) error {
 // endSessions revokes a user's saved sessions after a security-relevant change.
 // The change itself has already been made, so a failure is reported, not returned.
 func (s *UserService) endSessions(userID int64) {
+	// A reset link that is still unused must not outlive the old password.
+	if s.tokens.repo != nil {
+		if err := s.tokens.repo.DeleteForUser(userID, domain.TokenPurposePasswordReset); err != nil {
+			fmt.Printf("warning: failed to discard reset links for user %d: %v\n", userID, err)
+		}
+	}
 	if s.refreshTokenRepo == nil {
 		return
 	}
@@ -820,15 +811,6 @@ func (s *UserService) UpdateProfile(userID int64, name, email string, birthday *
 		user.Email = email
 		user.EmailVerified = false
 		user.EmailVerifiedAt = nil
-
-		// Send new verification email
-		if s.emailService != nil {
-			err = s.ResendVerificationEmail(email)
-			if err != nil {
-				// Log error but don't fail the update
-				fmt.Printf("Warning: failed to send verification email: %v\n", err)
-			}
-		}
 	}
 
 	// Update name if provided
@@ -846,6 +828,10 @@ func (s *UserService) UpdateProfile(userID int64, name, email string, birthday *
 	err = s.userRepo.Update(user)
 	if err != nil {
 		return nil, fmt.Errorf("failed to update user: %w", err)
+	}
+	// The link goes to the address just saved.
+	if user.Email != oldEmail {
+		s.async(func() { s.sendVerificationLink(userID, false) })
 	}
 
 	// Audit log the profile update

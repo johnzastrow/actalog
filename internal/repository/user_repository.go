@@ -202,22 +202,6 @@ func (r *SQLiteUserRepository) GetByEmail(email string) (*domain.User, error) {
 	return user, nil
 }
 
-// GetByResetToken retrieves a user by reset token
-// NOTE: This method is currently not functional as reset_token columns don't exist in the database.
-// The system should use the separate password_resets table instead.
-func (r *SQLiteUserRepository) GetByResetToken(token string) (*domain.User, error) {
-	// This functionality is not implemented - reset tokens should use a separate table
-	return nil, nil
-}
-
-// GetByVerificationToken retrieves a user by verification token
-// NOTE: This method is currently not functional as verification_token columns don't exist in the database.
-// The system should use the separate email_verification_tokens table instead.
-func (r *SQLiteUserRepository) GetByVerificationToken(token string) (*domain.User, error) {
-	// This functionality is not implemented - verification tokens should use a separate table
-	return nil, nil
-}
-
 // Update updates a user
 func (r *SQLiteUserRepository) Update(user *domain.User) error {
 	query := rebindQuery(`

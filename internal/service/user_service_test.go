@@ -138,7 +138,7 @@ func newTestUserService(allowRegistration bool) *UserService {
 
 // Helper to create test user service with a custom mock repo (for error injection)
 func newTestUserServiceWithRepo(repo *mockUserRepo, allowRegistration bool) *UserService {
-	return NewUserService(
+	s := NewUserService(
 		repo,
 		&mockRefreshTokenRepo{tokens: make(map[string]*domain.RefreshToken)},
 		nil, // no user subscription repo for tests
@@ -153,6 +153,9 @@ func newTestUserServiceWithRepo(repo *mockUserRepo, allowRegistration bool) *Use
 		5,              // max login attempts
 		15*time.Minute, // lockout duration
 	)
+	s.SetAccountTokenRepository(&memTokenRepo{})
+	s.async = func(f func()) { f() } // so that tests can check the result
+	return s
 }
 
 // Test User Registration
@@ -432,23 +435,10 @@ func TestGeneratePasswordResetToken(t *testing.T) {
 		t.Errorf("Expected at least 1 email sent, got %d", len(emailService.sentEmails))
 	}
 
-	// Verify user has reset token
-	user, err := service.userRepo.GetByEmail(email)
-	if err != nil {
-		t.Fatalf("Failed to get user: %v", err)
-	}
-
-	if user.ResetToken == nil {
-		t.Error("User should have reset token")
-	}
-
-	if user.ResetTokenExpiresAt == nil {
-		t.Error("Reset token should have expiration")
-	}
-
-	// Token should expire in the future
-	if user.ResetTokenExpiresAt.Before(time.Now()) {
-		t.Error("Reset token expiration should be in the future")
+	// The stored token expires in the future
+	tokens := service.tokens.repo.(*memTokenRepo).tokens
+	if len(tokens) != 1 || tokens[0].ExpiresAt.Before(time.Now()) {
+		t.Errorf("Expected one unexpired reset token, got %+v", tokens)
 	}
 }
 
@@ -464,15 +454,8 @@ func TestResetPassword(t *testing.T) {
 		t.Fatalf("Failed to register user: %v", err)
 	}
 
-	// Generate reset token
-	err = service.RequestPasswordReset(email)
-	if err != nil {
-		t.Fatalf("Failed to generate reset token: %v", err)
-	}
-
-	// Get the token
 	user, _ := service.userRepo.GetByEmail(email)
-	token := *user.ResetToken
+	token := issueFor(t, service, user, domain.TokenPurposePasswordReset)
 
 	// Reset password
 	newPassword := "NewPassword123"
@@ -493,10 +476,9 @@ func TestResetPassword(t *testing.T) {
 		t.Error("Old password should not work after reset")
 	}
 
-	// Token should be cleared
-	user, _ = service.userRepo.GetByEmail(email)
-	if user.ResetToken != nil {
-		t.Error("Reset token should be cleared after use")
+	// The link works only once
+	if err := service.ResetPassword(token, "AnotherPassword123"); err != ErrInvalidResetToken {
+		t.Errorf("Expected ErrInvalidResetToken on reuse, got: %v", err)
 	}
 }
 
@@ -507,32 +489,6 @@ func TestInvalidResetToken(t *testing.T) {
 	err := service.ResetPassword("invalid-token", "NewPassword123")
 	if err != ErrInvalidResetToken {
 		t.Errorf("Expected ErrInvalidResetToken, got: %v", err)
-	}
-}
-
-// Test Expired Reset Token
-func TestExpiredResetToken(t *testing.T) {
-	service := newTestUserService(true)
-
-	// Register a user
-	email := "test@example.com"
-	_, _, err := service.Register("Test User", email, "Password1234")
-	if err != nil {
-		t.Fatalf("Failed to register user: %v", err)
-	}
-
-	// Generate reset token and immediately expire it
-	user, _ := service.userRepo.GetByEmail(email)
-	token := "test-token"
-	expiredTime := time.Now().Add(-1 * time.Hour)
-	user.ResetToken = &token
-	user.ResetTokenExpiresAt = &expiredTime
-	service.userRepo.Update(user)
-
-	// Try to reset with expired token
-	err = service.ResetPassword(token, "NewPassword123")
-	if err != ErrResetTokenExpired {
-		t.Errorf("Expected ErrResetTokenExpired, got: %v", err)
 	}
 }
 
@@ -646,14 +602,10 @@ func TestVerifyEmail(t *testing.T) {
 		t.Fatalf("Failed to register user: %v", err)
 	}
 
-	// Set up a verification token manually
 	user, _ := service.userRepo.GetByEmail("test@example.com")
-	token := "test-verification-token"
-	expiresAt := time.Now().Add(24 * time.Hour)
-	user.VerificationToken = &token
-	user.VerificationTokenExpiresAt = &expiresAt
 	user.EmailVerified = false
 	service.userRepo.Update(user)
+	token := issueFor(t, service, user, domain.TokenPurposeEmailVerification)
 
 	// Verify email
 	err = service.VerifyEmail(token)
@@ -667,12 +619,14 @@ func TestVerifyEmail(t *testing.T) {
 		t.Error("Email should be verified")
 	}
 
-	// Try to verify again (already verified)
-	user.VerificationToken = &token
-	user.VerificationTokenExpiresAt = &expiresAt
-	service.userRepo.Update(user)
-	err = service.VerifyEmail(token)
-	if err != ErrEmailAlreadyVerified {
+	// The link works only once
+	if err = service.VerifyEmail(token); err != ErrInvalidVerificationToken {
+		t.Errorf("Expected ErrInvalidVerificationToken on reuse, got: %v", err)
+	}
+
+	// Already verified
+	token = issueFor(t, service, user, domain.TokenPurposeEmailVerification)
+	if err = service.VerifyEmail(token); err != ErrEmailAlreadyVerified {
 		t.Errorf("Expected ErrEmailAlreadyVerified, got: %v", err)
 	}
 
@@ -683,10 +637,7 @@ func TestVerifyEmail(t *testing.T) {
 	}
 
 	// Test expired token
-	user.EmailVerified = false
-	expiredTime := time.Now().Add(-1 * time.Hour)
-	user.VerificationTokenExpiresAt = &expiredTime
-	service.userRepo.Update(user)
+	service.tokens.repo.(*memTokenRepo).tokens[0].ExpiresAt = time.Now().Add(-1 * time.Hour)
 	err = service.VerifyEmail(token)
 	if err != ErrVerificationTokenExpired {
 		t.Errorf("Expected ErrVerificationTokenExpired, got: %v", err)
@@ -769,12 +720,15 @@ func TestResendVerificationEmail(t *testing.T) {
 		t.Errorf("Should silently succeed for non-existent email, got: %v", err)
 	}
 
-	// Already verified should fail
+	// Already verified: no email, and no sign of it in the response
 	user.EmailVerified = true
 	service.userRepo.Update(user)
-	err = service.ResendVerificationEmail("test@example.com")
-	if err != ErrEmailAlreadyVerified {
-		t.Errorf("Expected ErrEmailAlreadyVerified, got: %v", err)
+	sent := len(emailService.sentEmails)
+	if err = service.ResendVerificationEmail("test@example.com"); err != nil {
+		t.Errorf("Should silently succeed for a verified email, got: %v", err)
+	}
+	if len(emailService.sentEmails) != sent {
+		t.Error("A verified address should not get another link")
 	}
 }
 

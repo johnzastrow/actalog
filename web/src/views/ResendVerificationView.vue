@@ -16,13 +16,13 @@
             <!-- Success Message -->
             <div v-if="emailSent" class="text-center">
               <v-icon color="success" size="64" class="mb-4">mdi-email-check</v-icon>
-              <h3 class="text-h5 mb-3">Verification Email Sent!</h3>
+              <h3 class="text-h5 mb-3">Check Your Email</h3>
               <p class="text-body-1 mb-4">
-                We've sent a new verification email to <strong>{{ email }}</strong>
+                If <strong>{{ email }}</strong> belongs to an account that is not yet verified,
+                we've sent a new verification link to it.
               </p>
               <p class="text-body-2 text-medium-emphasis mb-6">
-                Please check your email and click the verification link to activate your account.
-                The link will expire in 24 hours.
+                The link works once and expires in 24 hours.
               </p>
               <v-btn color="primary" block @click="router.push('/login')">
                 Go to Login
@@ -111,13 +111,7 @@ const handleResend = async () => {
       emailSent.value = true
     }
   } catch (error) {
-    if (error.response?.status === 404) {
-      errors.value.general = 'No account found with this email address'
-    } else if (error.response?.status === 400) {
-      errors.value.general = error.response.data.error || 'Email is already verified or request failed'
-    } else {
-      errors.value.general = 'Failed to send verification email. Please try again.'
-    }
+    errors.value.general = error.response?.data?.message || 'Failed to send verification email. Please try again.'
   } finally {
     loading.value = false
   }
