@@ -1988,3 +1988,77 @@ func TestListUsersCountError(t *testing.T) {
 		t.Errorf("Expected 'failed to count users' error, got: %v", err)
 	}
 }
+
+func TestSessionsEndAfterSecurityChanges(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(s *UserService, adminID, userID int64) error
+	}{
+		{"change password", func(s *UserService, _, userID int64) error {
+			return s.ChangePassword(userID, "Password1234", "NewPassword5678")
+		}},
+		{"disable account", func(s *UserService, adminID, userID int64) error {
+			return s.DisableAccount(adminID, userID, "test")
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			service := newTestUserService(true)
+			admin, _, err := service.Register("Admin", "admin@example.com", "Password1234")
+			if err != nil {
+				t.Fatal(err)
+			}
+			user, _, err := service.Register("User", "user@example.com", "Password1234")
+			if err != nil {
+				t.Fatal(err)
+			}
+			token, err := service.CreateRefreshToken(user.ID, "device", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := tt.change(service, admin.ID, user.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := service.RefreshAccessToken(token); err == nil {
+				t.Error("refresh token still works")
+			}
+		})
+	}
+}
+
+func TestDisabledAccountIsRefused(t *testing.T) {
+	service := newTestUserService(true)
+	admin, _, _ := service.Register("Admin", "admin@example.com", "Password1234")
+	user, _, _ := service.Register("User", "user@example.com", "Password1234")
+
+	if role, active, err := service.UserState(user.ID); err != nil || !active || role != user.Role {
+		t.Errorf("UserState() = %q, %v, %v; want %q, active", role, active, err, user.Role)
+	}
+	if err := service.DisableAccount(admin.ID, user.ID, "test"); err != nil {
+		t.Fatal(err)
+	}
+	// A session created by any route after the account was disabled
+	token, err := service.CreateRefreshToken(user.ID, "device", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := service.RefreshAccessToken(token); err != ErrAccountDisabled {
+		t.Errorf("RefreshAccessToken() error = %v, want ErrAccountDisabled", err)
+	}
+	if _, active, err := service.UserState(user.ID); err != nil || active {
+		t.Errorf("UserState() active = %v, error = %v; want inactive", active, err)
+	}
+}
+
+func TestValidateEmail(t *testing.T) {
+	for _, email := range []string{"a@example.com", "first.last+tag@mail.example.com", "o'brien@example.com"} {
+		if err := validateEmail(email); err != nil {
+			t.Errorf("validateEmail(%q) = %v, want nil", email, err)
+		}
+	}
+	for _, email := range []string{"", "plain", "A <a@example.com>", "a@example.com\r\nBcc: b@example.com", "a@example.com\n", `"<b>"@example.com`, "a b@example.com"} {
+		if err := validateEmail(email); err != ErrInvalidEmail {
+			t.Errorf("validateEmail(%q) = %v, want ErrInvalidEmail", email, err)
+		}
+	}
+}

@@ -184,6 +184,16 @@ func (h *WorkoutWODHandler) ListWODsForWorkout(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	userID, isAdmin := requestUser(r)
+	if err := h.workoutWODService.VerifyWorkoutVisible(workoutID, userID, isAdmin); err != nil {
+		if err == service.ErrWorkoutNotFound {
+			respondError(w, http.StatusNotFound, "Workout not found")
+			return
+		}
+		respondError(w, http.StatusInternalServerError, "Failed to retrieve WODs for workout")
+		return
+	}
+
 	wods, err := h.workoutWODService.ListWODsForWorkout(workoutID)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "Failed to retrieve WODs for workout")

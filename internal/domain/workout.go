@@ -85,3 +85,12 @@ type WorkoutRepository interface {
 	// CopyToStandard creates a standard workout by copying a user-created one
 	CopyToStandard(id int64, newName string) (*Workout, error)
 }
+
+// VisibleTo reports whether a user may read this template: standard ones are public,
+// custom ones belong to their creator. Use userID 0 for an anonymous request.
+func (w *Workout) VisibleTo(userID int64, isAdmin bool) bool {
+	if w.CreatedBy == nil || isAdmin {
+		return true
+	}
+	return w.CreatedBy != nil && *w.CreatedBy == userID
+}

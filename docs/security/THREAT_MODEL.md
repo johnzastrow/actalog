@@ -127,13 +127,15 @@ email before they can log in. The token is a 32-byte random hex string generated
 
 ### Residual risks
 
-- JWTs are not revocable before expiry (no server-side blocklist). If a token is stolen
+- JWTs are not individually revocable before expiry (no server-side blocklist), although
+  every request checks that the account still exists and is enabled, and takes the role
+  from the database. Changing a password ends saved sessions (refresh tokens) but not an
+  access token already issued. If a token is stolen
   the attacker retains access until expiry. Accepted: the access-token lifetime is short
   (configurable; production should use ≤15 min). Refresh token rotation provides the
   revocation path for longer-term sessions.
-- If `JWT_SECRET` is left at the default placeholder in a production deployment the
-  token signing key is effectively public. Mitigation: deployment checklist must include
-  rotating this value; the default value is documented as a non-secret.
+- The server refuses to start when `JWT_SECRET` is empty or a known example value. It
+  cannot recognise every weak secret; one under 32 characters only logs a warning.
 
 ---
 
@@ -157,8 +159,10 @@ When the limit is exceeded:
 - HTTP 429 is returned with `Retry-After` and `X-RateLimit-Limit` headers.
 - A `rate_limit_exceeded` audit event is emitted with the client IP.
 
-IP extraction is proxy-aware: `X-Forwarded-For` (leftmost entry), then `X-Real-IP`,
-then `RemoteAddr` (with port stripped).
+The client IP is `RemoteAddr` unless the direct peer is a trusted proxy (loopback and
+private addresses by default, or the list in `TRUSTED_PROXIES`). Behind a trusted proxy
+it is the rightmost `X-Forwarded-For` entry that is not itself a listed proxy, because
+entries further left can be forged by the client; then `X-Real-IP`.
 
 ```text
 Refs:

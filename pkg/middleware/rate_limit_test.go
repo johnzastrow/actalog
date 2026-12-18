@@ -156,56 +156,51 @@ func TestRateLimit_Middleware(t *testing.T) {
 	}
 }
 
-func TestGetIP(t *testing.T) {
+func TestClientIP(t *testing.T) {
 	tests := []struct {
-		name          string
-		xForwardedFor string
-		xRealIP       string
-		remoteAddr    string
-		expectedIP    string
+		name       string
+		remoteAddr string
+		xff        []string
+		xRealIP    string
+		trusted    string
+		want       string
 	}{
-		{
-			name:       "use RemoteAddr when no headers",
-			remoteAddr: "192.168.1.1:12345",
-			expectedIP: "192.168.1.1",
-		},
-		{
-			name:          "prefer X-Forwarded-For",
-			xForwardedFor: "10.0.0.1",
-			xRealIP:       "172.16.0.1",
-			remoteAddr:    "192.168.1.1:12345",
-			expectedIP:    "10.0.0.1",
-		},
-		{
-			name:       "use X-Real-IP when no X-Forwarded-For",
-			xRealIP:    "172.16.0.1",
-			remoteAddr: "192.168.1.1:12345",
-			expectedIP: "172.16.0.1",
-		},
-		{
-			name:          "X-Forwarded-For with multiple IPs",
-			xForwardedFor: "10.0.0.1, 10.0.0.2, 10.0.0.3",
-			remoteAddr:    "192.168.1.1:12345",
-			expectedIP:    "10.0.0.1",
-		},
+		{name: "no headers", remoteAddr: "192.168.1.1:12345", want: "192.168.1.1"},
+		{name: "public peer cannot set headers", remoteAddr: "203.0.113.9:1", xff: []string{"1.2.3.4"}, xRealIP: "1.2.3.4", want: "203.0.113.9"},
+		{name: "local proxy", remoteAddr: "127.0.0.1:1", xff: []string{"203.0.113.9"}, want: "203.0.113.9"},
+		{name: "spoofed entry left of the proxy's", remoteAddr: "127.0.0.1:1", xff: []string{"1.2.3.4, 203.0.113.9"}, want: "203.0.113.9"},
+		{name: "spoofed separate header line", remoteAddr: "127.0.0.1:1", xff: []string{"1.2.3.4", "203.0.113.9"}, want: "203.0.113.9"},
+		{name: "LAN client behind proxy cannot spoof", remoteAddr: "172.17.0.1:1", xff: []string{"1.2.3.4, 192.168.1.5"}, want: "192.168.1.5"},
+		{name: "real IP header from local proxy", remoteAddr: "[::1]:1", xRealIP: "203.0.113.9", want: "203.0.113.9"},
+		{name: "malformed entry falls back to peer", remoteAddr: "127.0.0.1:1", xff: []string{"junk"}, want: "127.0.0.1"},
+		{name: "configured proxy chain", remoteAddr: "10.0.0.2:1", xff: []string{"1.2.3.4, 203.0.113.9, 10.0.0.7"}, trusted: "10.0.0.0/24", want: "203.0.113.9"},
+		{name: "private peer outside configured list", remoteAddr: "192.168.1.5:1", xff: []string{"1.2.3.4"}, trusted: "10.0.0.2", want: "192.168.1.5"},
+		{name: "IPv4-mapped address", remoteAddr: "[::ffff:203.0.113.9]:1", want: "203.0.113.9"},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			trusted, err := ParseTrustedProxies(tt.trusted)
+			if err != nil {
+				t.Fatal(err)
+			}
 			req := httptest.NewRequest("GET", "/test", nil)
 			req.RemoteAddr = tt.remoteAddr
-			if tt.xForwardedFor != "" {
-				req.Header.Set("X-Forwarded-For", tt.xForwardedFor)
+			for _, value := range tt.xff {
+				req.Header.Add("X-Forwarded-For", value)
 			}
 			if tt.xRealIP != "" {
 				req.Header.Set("X-Real-IP", tt.xRealIP)
 			}
-
-			ip := getIP(req)
-			if ip != tt.expectedIP {
-				t.Errorf("getIP() = %q, want %q", ip, tt.expectedIP)
+			if got := clientIP(req, trusted); got != tt.want {
+				t.Errorf("clientIP() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestParseTrustedProxies_Invalid(t *testing.T) {
+	if _, err := ParseTrustedProxies("127.0.0.1, proxy.local"); err == nil {
+		t.Error("expected an error for a host name")
 	}
 }
 

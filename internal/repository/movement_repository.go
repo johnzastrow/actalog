@@ -347,7 +347,7 @@ func (r *MovementRepository) Search(query string, limit int) ([]*domain.Movement
 	                ORDER BY is_standard DESC, name
 	                LIMIT ?`
 
-	rows, err := r.db.Query(searchQuery, "%"+query+"%", limit)
+	rows, err := r.db.Query(rebindQuery(searchQuery), "%"+query+"%", limit)
 	if err != nil {
 		return nil, fmt.Errorf("failed to search movements: %w", err)
 	}

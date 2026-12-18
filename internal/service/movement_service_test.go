@@ -427,11 +427,14 @@ func TestMovementService_Update(t *testing.T) {
 	auditRepo := newMockAuditLogRepo()
 	service := NewMovementService(repo, nil, auditRepo)
 
+	ownerID := int64(1)
+
 	// Create a custom movement
 	customMovement := &domain.Movement{
 		Name:       "Custom Movement",
 		Type:       "strength",
 		IsStandard: false,
+		CreatedBy:  &ownerID,
 	}
 	repo.Create(customMovement)
 
@@ -551,11 +554,14 @@ func TestMovementService_Delete(t *testing.T) {
 	auditRepo := newMockAuditLogRepo()
 	service := NewMovementService(repo, nil, auditRepo)
 
+	ownerID := int64(1)
+
 	// Create a custom movement
 	customMovement := &domain.Movement{
 		Name:       "Custom Movement",
 		Type:       "strength",
 		IsStandard: false,
+		CreatedBy:  &ownerID,
 	}
 	repo.Create(customMovement)
 
@@ -1321,5 +1327,35 @@ func TestMovementService_Create_RepoError(t *testing.T) {
 	err := service.Create(movement, 1, "user@example.com")
 	if err == nil {
 		t.Error("Create() should return error when repo fails")
+	}
+}
+
+func TestMovementService_OnlyOwnerOrAdminCanChange(t *testing.T) {
+	repo := newTestMovementRepo()
+	service := NewMovementService(repo, nil, newMockAuditLogRepo())
+
+	mine := &domain.Movement{Name: "Mine", Type: "strength"}
+	if err := service.Create(mine, 1, "owner@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if mine.CreatedBy == nil || *mine.CreatedBy != 1 {
+		t.Fatalf("Create() CreatedBy = %v, want 1", mine.CreatedBy)
+	}
+	legacy := &domain.Movement{Name: "No recorded creator", Type: "strength"}
+	if err := repo.Create(legacy); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, m := range []*domain.Movement{mine, legacy} {
+		update := &domain.Movement{ID: m.ID, Name: "Renamed", Type: "strength"}
+		if err := service.Update(update, 2, "other@example.com"); err != ErrMovementNotOwner {
+			t.Errorf("Update(%s) by another user: error = %v, want ErrMovementNotOwner", m.Name, err)
+		}
+		if err := service.Delete(m.ID, 2, "other@example.com"); err != ErrMovementNotOwner {
+			t.Errorf("Delete(%s) by another user: error = %v, want ErrMovementNotOwner", m.Name, err)
+		}
+		if err := service.DeleteAsAdmin(m.ID, 3, "admin@example.com"); err != nil {
+			t.Errorf("DeleteAsAdmin(%s) error = %v", m.Name, err)
+		}
 	}
 }

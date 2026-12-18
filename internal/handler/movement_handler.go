@@ -310,6 +310,8 @@ func (h *MovementHandler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 		if err == service.ErrMovementUnauthorized {
 			respondError(w, http.StatusForbidden, "Cannot modify standard movement")
+		} else if err == service.ErrMovementNotOwner {
+			respondError(w, http.StatusForbidden, "You can only modify movements you created")
 		} else {
 			respondError(w, http.StatusInternalServerError, "Failed to update movement: "+err.Error())
 		}
@@ -363,12 +365,19 @@ func (h *MovementHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		h.logger.Info("action=delete_movement_attempt id=%d", id)
 	}
 
-	if err := h.movementService.Delete(id, userID, userEmail); err != nil {
+	role, _ := middleware.GetUserRole(r.Context())
+	deleteMovement := h.movementService.Delete
+	if role == "admin" {
+		deleteMovement = h.movementService.DeleteAsAdmin
+	}
+	if err := deleteMovement(id, userID, userEmail); err != nil {
 		if h.logger != nil {
 			h.logger.Error("action=delete_movement outcome=failure id=%d error=%v", id, err)
 		}
 		if err == service.ErrMovementUnauthorized {
 			respondError(w, http.StatusForbidden, "Cannot delete standard movement")
+		} else if err == service.ErrMovementNotOwner {
+			respondError(w, http.StatusForbidden, "You can only delete movements you created")
 		} else {
 			respondError(w, http.StatusInternalServerError, "Failed to delete movement: "+err.Error())
 		}

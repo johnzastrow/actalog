@@ -13,6 +13,7 @@ import (
 var (
 	ErrMovementNotFound     = errors.New("movement not found")
 	ErrMovementUnauthorized = errors.New("unauthorized: cannot modify standard movement")
+	ErrMovementNotOwner     = errors.New("unauthorized: movement belongs to another user")
 	ErrMovementNameRequired = errors.New("movement name is required")
 	ErrMovementTypeRequired = errors.New("movement type is required")
 )
@@ -40,8 +41,9 @@ func (s *MovementService) Create(movement *domain.Movement, userID int64, userEm
 		return err
 	}
 
-	// Set as custom movement
+	// Set as custom movement, owned by its creator
 	movement.IsStandard = false
+	movement.CreatedBy = &userID
 	now := time.Now()
 	movement.CreatedAt = now
 	movement.UpdatedAt = now
@@ -130,6 +132,9 @@ func (s *MovementService) Update(movement *domain.Movement, userID int64, userEm
 	// Check if it's a standard movement (only admins can modify these)
 	if existing.IsStandard {
 		return ErrMovementUnauthorized
+	}
+	if !ownsMovement(existing, userID) {
+		return ErrMovementNotOwner
 	}
 
 	// Update timestamp
@@ -243,8 +248,24 @@ func (s *MovementService) UpdateAsAdmin(movement *domain.Movement, userID int64,
 	return nil
 }
 
-// Delete deletes a movement with data change logging
+// ownsMovement reports whether the user created the movement. Movements without a
+// recorded creator are owned by nobody, so only admins can change them.
+func ownsMovement(movement *domain.Movement, userID int64) bool {
+	return movement.CreatedBy != nil && *movement.CreatedBy == userID
+}
+
+// Delete deletes one of the user's own custom movements
 func (s *MovementService) Delete(id int64, userID int64, userEmail string) error {
+	return s.deleteMovement(id, userID, userEmail, false)
+}
+
+// DeleteAsAdmin deletes any custom movement (for admin use)
+func (s *MovementService) DeleteAsAdmin(id int64, userID int64, userEmail string) error {
+	return s.deleteMovement(id, userID, userEmail, true)
+}
+
+// deleteMovement deletes a movement with data change logging
+func (s *MovementService) deleteMovement(id int64, userID int64, userEmail string, isAdmin bool) error {
 	// Get existing movement for before values
 	existing, err := s.movementRepo.GetByID(id)
 	if err != nil {
@@ -257,6 +278,9 @@ func (s *MovementService) Delete(id int64, userID int64, userEmail string) error
 	// Check if it's a standard movement
 	if existing.IsStandard {
 		return ErrMovementUnauthorized
+	}
+	if !isAdmin && !ownsMovement(existing, userID) {
+		return ErrMovementNotOwner
 	}
 
 	// Delete the movement

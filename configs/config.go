@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -35,6 +36,10 @@ type ServerConfig struct {
 	ReadTimeout  time.Duration
 	WriteTimeout time.Duration
 	IdleTimeout  time.Duration
+
+	// TrustedProxies is a comma-separated list of proxy IPs or CIDR ranges whose
+	// X-Forwarded-For header is believed. Empty trusts loopback and private peers.
+	TrustedProxies string
 }
 
 // DatabaseConfig holds database connection configuration
@@ -116,6 +121,8 @@ func Load() (*Config, error) {
 			ReadTimeout:  getEnvDuration("SERVER_READ_TIMEOUT", 30*time.Second),
 			WriteTimeout: getEnvDuration("SERVER_WRITE_TIMEOUT", 60*time.Second),
 			IdleTimeout:  getEnvDuration("SERVER_IDLE_TIMEOUT", 60*time.Second),
+
+			TrustedProxies: getEnv("TRUSTED_PROXIES", ""),
 		},
 		Database: DatabaseConfig{
 			Driver:          getEnv("DB_DRIVER", "sqlite3"),
@@ -187,6 +194,35 @@ func Load() (*Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// MinJWTSecretLength is the recommended minimum length of JWT_SECRET.
+const MinJWTSecretLength = 32
+
+// jwtPlaceholders are fragments of the example secrets in the documentation and
+// sample env files, compared after removing separators.
+var jwtPlaceholders = []string{
+	"changeme", "changethis", "changeto", "changeinproduction",
+	"yoursecret", "yourjwtsecret", "yoursecure", "yourverysecure",
+	"generatesecurerandom", "secretkeyhere",
+}
+
+// ValidateJWTSecret rejects a signing secret that others can guess: anyone who
+// knows it can create an admin login. It applies in every environment, because
+// APP_ENV defaults to development and is easily left unset in a deployment.
+// Only the web server needs the secret, so Load does not call this.
+func (c *Config) ValidateJWTSecret() error {
+	const help = "generate one with: openssl rand -hex 32"
+	if strings.TrimSpace(c.JWT.SecretKey) == "" {
+		return fmt.Errorf("JWT_SECRET is not set; %s", help)
+	}
+	normalized := strings.NewReplacer("-", "", "_", "", " ", "").Replace(strings.ToLower(c.JWT.SecretKey))
+	for _, placeholder := range jwtPlaceholders {
+		if strings.Contains(normalized, placeholder) {
+			return fmt.Errorf("JWT_SECRET is still an example value; %s", help)
+		}
+	}
+	return nil
 }
 
 // Helper functions for environment variable parsing

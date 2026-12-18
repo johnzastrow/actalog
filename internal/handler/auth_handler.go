@@ -414,9 +414,10 @@ func (h *AuthHandler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 	// Refresh access token
 	user, newAccessToken, err := h.userService.RefreshAccessToken(req.RefreshToken)
 	if err != nil {
-		if err == service.ErrInvalidRefreshToken {
+		switch err {
+		case service.ErrInvalidRefreshToken, service.ErrAccountDisabled, service.ErrUserNotFound:
 			respondError(w, http.StatusUnauthorized, "Invalid or expired refresh token")
-		} else {
+		default:
 			respondError(w, http.StatusInternalServerError, "Failed to refresh token")
 		}
 		return

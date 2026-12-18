@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -221,7 +222,11 @@ func (h *NotificationHandler) MarkAsRead(w http.ResponseWriter, r *http.Request)
 	}
 
 	// Mark as read
-	if err := h.notificationService.MarkAsRead(notificationID); err != nil {
+	if err := h.notificationService.MarkAsRead(notificationID, userID); err != nil {
+		if errors.Is(err, service.ErrNotificationNotFound) {
+			respondError(w, http.StatusNotFound, "Notification not found")
+			return
+		}
 		if h.logger != nil {
 			h.logger.Error("action=mark_as_read outcome=failure user_id=%d notification_id=%d error=%v", userID, notificationID, err)
 		}
@@ -305,7 +310,11 @@ func (h *NotificationHandler) DeleteNotification(w http.ResponseWriter, r *http.
 	}
 
 	// Delete notification
-	if err := h.notificationService.DeleteNotification(notificationID); err != nil {
+	if err := h.notificationService.DeleteNotification(notificationID, userID); err != nil {
+		if errors.Is(err, service.ErrNotificationNotFound) {
+			respondError(w, http.StatusNotFound, "Notification not found")
+			return
+		}
 		if h.logger != nil {
 			h.logger.Error("action=delete_notification outcome=failure user_id=%d notification_id=%d error=%v", userID, notificationID, err)
 		}

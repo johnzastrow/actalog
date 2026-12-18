@@ -3,6 +3,7 @@ package integration
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/johnzastrow/actalog/internal/domain"
 	"github.com/johnzastrow/actalog/internal/handler"
 	"github.com/johnzastrow/actalog/internal/repository"
 	"github.com/johnzastrow/actalog/internal/service"
@@ -23,6 +25,14 @@ const testJWTSecret = "test-secret-key-for-auth-tests"
 // setupFullRouter creates a router with all endpoints similar to main.go
 // This ensures we test the actual route structure
 func setupFullRouter(t *testing.T) (*chi.Mux, func()) {
+	router, _, cleanup := setupFullRouterWithUsers(t)
+	return router, cleanup
+}
+
+// setupFullRouterWithUsers also returns a function that creates a user and
+// returns an access token for them. Tokens need a real account, because the API
+// checks the account on every request.
+func setupFullRouterWithUsers(t *testing.T) (*chi.Mux, func(name, role string) string, func()) {
 	db, err := repository.InitDatabase(*testDBDriver, *testDSN, nil)
 	if err != nil {
 		t.Fatalf("Failed to initialize database: %v", err)
@@ -44,6 +54,21 @@ func setupFullRouter(t *testing.T) (*chi.Mux, func()) {
 	userWorkoutMovementRepo := repository.NewUserWorkoutMovementRepository(db)
 	userWorkoutWODRepo := repository.NewUserWorkoutWODRepository(db)
 	userSettingsRepo := repository.NewSQLiteUserSettingsRepository(db)
+
+	login := func(name, role string) string {
+		t.Helper()
+		email := fmt.Sprintf("%s-%d@example.com", name, time.Now().UnixNano())
+		now := time.Now()
+		user := &domain.User{Email: email, PasswordHash: "unused", Name: name, Role: role, CreatedAt: now, UpdatedAt: now}
+		if err := userRepo.Create(user); err != nil {
+			t.Fatalf("Failed to create user: %v", err)
+		}
+		token, err := auth.GenerateToken(user.ID, email, role, testJWTSecret, time.Hour)
+		if err != nil {
+			t.Fatalf("Failed to generate token: %v", err)
+		}
+		return token
+	}
 
 	// Initialize services
 	testLogger, _ := logger.New(logger.Config{Level: "error", EnableFile: false})
@@ -99,20 +124,26 @@ func setupFullRouter(t *testing.T) (*chi.Mux, func()) {
 		r.Post("/auth/register", authHandler.Register)
 		r.Post("/auth/login", authHandler.Login)
 
+		identify := chi.Middlewares{
+			middleware.OptionalAuth(testJWTSecret),
+			middleware.CurrentUserState(userService.UserState),
+		}
+
 		// Public browse routes
 		r.Get("/movements", movementHandler.ListAll)
 		r.Get("/movements/search", movementHandler.Search)
 		r.Get("/movements/{id}", movementHandler.GetByID)
 		r.Get("/wods", wodHandler.ListWODs)
 		r.Get("/wods/standard", wodHandler.ListStandardWODs)
-		r.Get("/wods/search", wodHandler.SearchWODs)
-		r.Get("/wods/{id}", wodHandler.GetWOD)
+		r.With(identify...).Get("/wods/search", wodHandler.SearchWODs)
+		r.With(identify...).Get("/wods/{id}", wodHandler.GetWOD)
 		r.Get("/templates", workoutTemplateHandler.ListStandardTemplates)
-		r.Get("/templates/{id}", workoutTemplateHandler.GetTemplate)
+		r.With(identify...).Get("/templates/{id}", workoutTemplateHandler.GetTemplate)
 
 		// Protected routes (require authentication)
 		r.Group(func(r chi.Router) {
 			r.Use(middleware.Auth(testJWTSecret))
+			r.Use(middleware.CurrentUserState(userService.UserState))
 
 			// Profile routes (no subscription required)
 			r.Get("/users/profile", userHandler.GetProfile)
@@ -168,7 +199,7 @@ func setupFullRouter(t *testing.T) (*chi.Mux, func()) {
 		})
 	})
 
-	return r, cleanup
+	return r, login, cleanup
 }
 
 // TestPublicEndpointsAccessibleWithoutAuth verifies that public endpoints
@@ -419,14 +450,11 @@ func TestProtectedEndpointsWithExpiredToken(t *testing.T) {
 
 // TestProtectedEndpointsWithValidToken verifies that valid tokens grant access
 func TestProtectedEndpointsWithValidToken(t *testing.T) {
-	router, cleanup := setupFullRouter(t)
+	router, login, cleanup := setupFullRouterWithUsers(t)
 	defer cleanup()
 
 	// Generate a valid token
-	token, err := auth.GenerateToken(1, "test@example.com", "user", testJWTSecret, time.Hour)
-	if err != nil {
-		t.Fatalf("Failed to generate token: %v", err)
-	}
+	token := login("test", "user")
 
 	// These endpoints should return something other than 401 with a valid token
 	endpoints := []struct {
@@ -459,20 +487,14 @@ func TestProtectedEndpointsWithValidToken(t *testing.T) {
 
 // TestAdminEndpointsRequireAdminRole verifies that admin endpoints reject non-admin users
 func TestAdminEndpointsRequireAdminRole(t *testing.T) {
-	router, cleanup := setupFullRouter(t)
+	router, login, cleanup := setupFullRouterWithUsers(t)
 	defer cleanup()
 
 	// Generate a non-admin token
-	userToken, err := auth.GenerateToken(1, "user@example.com", "user", testJWTSecret, time.Hour)
-	if err != nil {
-		t.Fatalf("Failed to generate user token: %v", err)
-	}
+	userToken := login("user", "user")
 
 	// Generate an admin token
-	adminToken, err := auth.GenerateToken(2, "admin@example.com", "admin", testJWTSecret, time.Hour)
-	if err != nil {
-		t.Fatalf("Failed to generate admin token: %v", err)
-	}
+	adminToken := login("admin", "admin")
 
 	adminEndpoints := []struct {
 		method string
@@ -519,10 +541,10 @@ func TestAdminEndpointsRequireAdminRole(t *testing.T) {
 
 // TestAuthorizationHeaderFormats verifies different authorization header formats
 func TestAuthorizationHeaderFormats(t *testing.T) {
-	router, cleanup := setupFullRouter(t)
+	router, login, cleanup := setupFullRouterWithUsers(t)
 	defer cleanup()
 
-	validToken, _ := auth.GenerateToken(1, "test@example.com", "user", testJWTSecret, time.Hour)
+	validToken := login("test", "user")
 
 	tests := []struct {
 		name       string
@@ -564,10 +586,10 @@ func TestAuthorizationHeaderFormats(t *testing.T) {
 
 // TestConcurrentAuthRequests verifies auth works correctly under concurrent load
 func TestConcurrentAuthRequests(t *testing.T) {
-	router, cleanup := setupFullRouter(t)
+	router, login, cleanup := setupFullRouterWithUsers(t)
 	defer cleanup()
 
-	validToken, _ := auth.GenerateToken(1, "test@example.com", "user", testJWTSecret, time.Hour)
+	validToken := login("test", "user")
 
 	// Run concurrent requests
 	done := make(chan bool, 100)
@@ -642,26 +664,22 @@ func generateTokenWithSecret(userID int64, email, role, secret string) string {
 
 // TestTokenPayloadIntegrity verifies that the token payload is correctly parsed
 func TestTokenPayloadIntegrity(t *testing.T) {
-	router, cleanup := setupFullRouter(t)
+	router, login, cleanup := setupFullRouterWithUsers(t)
 	defer cleanup()
 
 	testCases := []struct {
-		name   string
-		userID int64
-		email  string
-		role   string
+		name string
+		user string
+		role string
 	}{
-		{"Standard User", 1, "user@example.com", "user"},
-		{"Admin User", 999, "admin@example.com", "admin"},
-		{"User with long email", 42, "very.long.email.address.for.testing@subdomain.example.com", "user"},
+		{"Standard User", "user", "user"},
+		{"Admin User", "admin", "admin"},
+		{"User with long email", "very.long.email.address.for.testing.of.tokens", "user"},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			token, err := auth.GenerateToken(tc.userID, tc.email, tc.role, testJWTSecret, time.Hour)
-			if err != nil {
-				t.Fatalf("Failed to generate token: %v", err)
-			}
+			token := login(tc.user, tc.role)
 
 			req := httptest.NewRequest("GET", "/api/users/profile", nil)
 			req.Header.Set("Authorization", "Bearer "+token)

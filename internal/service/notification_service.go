@@ -398,8 +398,24 @@ func (s *NotificationService) GetUnreadCount(userID int64) (int64, error) {
 	return s.notificationRepo.CountUnreadByUserID(userID)
 }
 
-// MarkAsRead marks a notification as read
-func (s *NotificationService) MarkAsRead(notificationID int64) error {
+// requireOwnNotification checks that a notification was sent to the user. Another
+// user's notification is reported as not found, so IDs cannot be probed.
+func (s *NotificationService) requireOwnNotification(notificationID, userID int64) error {
+	notification, err := s.notificationRepo.GetByID(notificationID)
+	if err != nil {
+		return fmt.Errorf("failed to get notification: %w", err)
+	}
+	if notification == nil || notification.UserID != userID {
+		return ErrNotificationNotFound
+	}
+	return nil
+}
+
+// MarkAsRead marks one of the user's own notifications as read
+func (s *NotificationService) MarkAsRead(notificationID, userID int64) error {
+	if err := s.requireOwnNotification(notificationID, userID); err != nil {
+		return err
+	}
 	return s.notificationRepo.MarkAsRead(notificationID)
 }
 
@@ -408,8 +424,11 @@ func (s *NotificationService) MarkAllAsRead(userID int64) error {
 	return s.notificationRepo.MarkAllAsReadForUser(userID)
 }
 
-// DeleteNotification deletes a notification
-func (s *NotificationService) DeleteNotification(notificationID int64) error {
+// DeleteNotification deletes one of the user's own notifications
+func (s *NotificationService) DeleteNotification(notificationID, userID int64) error {
+	if err := s.requireOwnNotification(notificationID, userID); err != nil {
+		return err
+	}
 	return s.notificationRepo.Delete(notificationID)
 }
 

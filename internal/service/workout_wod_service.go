@@ -1,6 +1,8 @@
 package service
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -177,4 +179,17 @@ func (s *WorkoutWODService) ListWODsForWorkout(workoutID int64) ([]*domain.Worko
 		return nil, fmt.Errorf("failed to list WODs for workout: %w", err)
 	}
 	return wods, nil
+}
+
+// VerifyWorkoutVisible checks that a user may read a workout template. A template
+// the user may not read is reported as not found.
+func (s *WorkoutWODService) VerifyWorkoutVisible(workoutID, userID int64, isAdmin bool) error {
+	workout, err := s.workoutRepo.GetByID(workoutID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("failed to get workout: %w", err)
+	}
+	if err != nil || workout == nil || !workout.VisibleTo(userID, isAdmin) {
+		return ErrWorkoutNotFound
+	}
+	return nil
 }

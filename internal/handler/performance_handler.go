@@ -97,7 +97,7 @@ func (h *PerformanceHandler) UnifiedSearch(w http.ResponseWriter, r *http.Reques
 	}
 
 	// Search WODs
-	wods, err := h.wodRepo.Search(query, limit)
+	wods, err := h.searchVisibleWODs(r, query, limit)
 	if err != nil {
 		if h.logger != nil {
 			h.logger.Error("action=unified_search outcome=failure user_id=%d error=%v", userID, err)
@@ -273,4 +273,24 @@ func (h *PerformanceHandler) GetWODPerformance(w http.ResponseWriter, r *http.Re
 		"performances": performances,
 		"count":        len(performances),
 	})
+}
+
+// searchVisibleWODs searches the WODs that the requesting user may read. It
+// filters before applying the limit, so hidden WODs do not crowd out results.
+func (h *PerformanceHandler) searchVisibleWODs(r *http.Request, query string, limit int) ([]*domain.WOD, error) {
+	wods, err := h.wodRepo.Search(query, 0)
+	if err != nil {
+		return nil, err
+	}
+	userID, isAdmin := requestUser(r)
+	visible := []*domain.WOD{}
+	for _, wod := range wods {
+		if len(visible) == limit {
+			break
+		}
+		if wod.VisibleTo(userID, isAdmin) {
+			visible = append(visible, wod)
+		}
+	}
+	return visible, nil
 }

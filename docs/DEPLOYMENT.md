@@ -250,9 +250,15 @@ account. Replace the placeholder before the first start:
 openssl rand -hex 32
 ```
 
-With `APP_ENV=production` the app refuses to start when `JWT_SECRET` is missing.
-It does not detect a placeholder value, so check that yourself. Changing the
-secret signs everyone out of their current access token.
+The app refuses to start when `JWT_SECRET` is missing or still an example value.
+It logs a warning when the secret is shorter than 32 characters. Changing the
+secret ends everyone's current access token.
+
+If more than one proxy sits in front of the app, or the proxy has a public
+address, list the proxies in `TRUSTED_PROXIES` (comma-separated IPs or CIDR
+ranges). Login rate limits use the client address from `X-Forwarded-For`, and by
+default only a proxy on a loopback or private address is believed. With an
+unlisted second proxy, all users share one rate limit.
 
 ### 3. Keep secrets out of the compose file
 

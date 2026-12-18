@@ -174,6 +174,10 @@ func (h *WODHandler) GetWOD(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusInternalServerError, "Failed to retrieve WOD: "+err.Error())
 		return
 	}
+	if !wod.VisibleTo(requestUser(r)) {
+		respondError(w, http.StatusNotFound, "WOD not found")
+		return
+	}
 
 	response := WODResponse{
 		ID:          wod.ID,
@@ -417,7 +421,8 @@ func (h *WODHandler) SearchWODs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	wods, err := h.wodService.Search(query, 20)
+	userID, isAdmin := requestUser(r)
+	wods, err := h.wodService.SearchVisible(query, 20, userID, isAdmin)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "Failed to search WODs")
 		return

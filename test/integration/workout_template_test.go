@@ -7,21 +7,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
-	"github.com/johnzastrow/actalog/pkg/auth"
 )
 
 // TestWorkoutTemplateInstructionsField tests the full CRUD lifecycle of the Instructions field
 func TestWorkoutTemplateInstructionsField(t *testing.T) {
-	router, cleanup := setupFullRouter(t)
+	router, login, cleanup := setupFullRouterWithUsers(t)
 	defer cleanup()
 
 	// Generate a valid token for authenticated requests
-	token, err := auth.GenerateToken(1, "template-test@example.com", "user", testJWTSecret, time.Hour)
-	if err != nil {
-		t.Fatalf("Failed to generate token: %v", err)
-	}
+	token := login("template-test", "user")
 
 	var createdTemplateID float64
 
@@ -75,6 +70,7 @@ func TestWorkoutTemplateInstructionsField(t *testing.T) {
 		}
 
 		req := httptest.NewRequest("GET", "/api/templates/"+formatID(createdTemplateID), nil)
+		req.Header.Set("Authorization", "Bearer "+token)
 		rec := httptest.NewRecorder()
 
 		router.ServeHTTP(rec, req)
@@ -158,6 +154,7 @@ func TestWorkoutTemplateInstructionsField(t *testing.T) {
 		}
 
 		req := httptest.NewRequest("GET", "/api/templates/"+formatID(createdTemplateID), nil)
+		req.Header.Set("Authorization", "Bearer "+token)
 		rec := httptest.NewRecorder()
 
 		router.ServeHTTP(rec, req)
@@ -218,6 +215,7 @@ func TestWorkoutTemplateInstructionsField(t *testing.T) {
 
 		// Verify instructions were cleared
 		getReq := httptest.NewRequest("GET", "/api/templates/"+formatID(createdTemplateID), nil)
+		getReq.Header.Set("Authorization", "Bearer "+token)
 		getRec := httptest.NewRecorder()
 		router.ServeHTTP(getRec, getReq)
 
@@ -244,10 +242,10 @@ func TestWorkoutTemplateInstructionsField(t *testing.T) {
 
 // TestWorkoutTemplateWODInstructionsField tests WOD instructions in templates
 func TestWorkoutTemplateWODInstructionsField(t *testing.T) {
-	router, cleanup := setupFullRouter(t)
+	router, login, cleanup := setupFullRouterWithUsers(t)
 	defer cleanup()
 
-	token, _ := auth.GenerateToken(1, "wod-test@example.com", "user", testJWTSecret, time.Hour)
+	token := login("wod-test", "user")
 
 	var createdTemplateID float64
 
@@ -289,6 +287,7 @@ func TestWorkoutTemplateWODInstructionsField(t *testing.T) {
 		}
 
 		req := httptest.NewRequest("GET", "/api/templates/"+formatID(createdTemplateID), nil)
+		req.Header.Set("Authorization", "Bearer "+token)
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 
@@ -320,10 +319,10 @@ func TestWorkoutTemplateWODInstructionsField(t *testing.T) {
 
 // TestWorkoutTemplateSpecialCharactersInInstructions tests special characters
 func TestWorkoutTemplateSpecialCharactersInInstructions(t *testing.T) {
-	router, cleanup := setupFullRouter(t)
+	router, login, cleanup := setupFullRouterWithUsers(t)
 	defer cleanup()
 
-	token, _ := auth.GenerateToken(1, "special-chars@example.com", "user", testJWTSecret, time.Hour)
+	token := login("special-chars", "user")
 
 	testCases := []struct {
 		name         string
@@ -385,6 +384,7 @@ func TestWorkoutTemplateSpecialCharactersInInstructions(t *testing.T) {
 
 			// Read back
 			getReq := httptest.NewRequest("GET", "/api/templates/"+formatID(templateID), nil)
+			getReq.Header.Set("Authorization", "Bearer "+token)
 			getRec := httptest.NewRecorder()
 			router.ServeHTTP(getRec, getReq)
 
@@ -409,10 +409,10 @@ func TestWorkoutTemplateSpecialCharactersInInstructions(t *testing.T) {
 
 // TestWorkoutTemplateMultipleMovementsWithInstructions tests multiple movements
 func TestWorkoutTemplateMultipleMovementsWithInstructions(t *testing.T) {
-	router, cleanup := setupFullRouter(t)
+	router, login, cleanup := setupFullRouterWithUsers(t)
 	defer cleanup()
 
-	token, _ := auth.GenerateToken(1, "multi-movement@example.com", "user", testJWTSecret, time.Hour)
+	token := login("multi-movement", "user")
 
 	// Create template with multiple movements, each with instructions
 	body := map[string]interface{}{
@@ -461,6 +461,7 @@ func TestWorkoutTemplateMultipleMovementsWithInstructions(t *testing.T) {
 
 	// Verify all movements have their instructions
 	getReq := httptest.NewRequest("GET", "/api/templates/"+formatID(templateID), nil)
+	getReq.Header.Set("Authorization", "Bearer "+token)
 	getRec := httptest.NewRecorder()
 	router.ServeHTTP(getRec, getReq)
 
@@ -494,10 +495,10 @@ func TestWorkoutTemplateMultipleMovementsWithInstructions(t *testing.T) {
 
 // TestWorkoutTemplateInstructionsOptional verifies instructions field is optional
 func TestWorkoutTemplateInstructionsOptional(t *testing.T) {
-	router, cleanup := setupFullRouter(t)
+	router, login, cleanup := setupFullRouterWithUsers(t)
 	defer cleanup()
 
-	token, _ := auth.GenerateToken(1, "optional-test@example.com", "user", testJWTSecret, time.Hour)
+	token := login("optional-test", "user")
 
 	// Create template without instructions field
 	body := map[string]interface{}{
@@ -533,6 +534,7 @@ func TestWorkoutTemplateInstructionsOptional(t *testing.T) {
 
 	// Verify we can read it back
 	getReq := httptest.NewRequest("GET", "/api/templates/"+formatID(templateID), nil)
+	getReq.Header.Set("Authorization", "Bearer "+token)
 	getRec := httptest.NewRecorder()
 	router.ServeHTTP(getRec, getReq)
 
@@ -571,10 +573,10 @@ func formatID(id float64) string {
 
 // TestWorkoutTemplateMovementTimeAndDistance tests time and distance attributes
 func TestWorkoutTemplateMovementTimeAndDistance(t *testing.T) {
-	router, cleanup := setupFullRouter(t)
+	router, login, cleanup := setupFullRouterWithUsers(t)
 	defer cleanup()
 
-	token, _ := auth.GenerateToken(1, "time-distance@example.com", "user", testJWTSecret, time.Hour)
+	token := login("time-distance", "user")
 
 	var createdTemplateID float64
 
@@ -617,6 +619,7 @@ func TestWorkoutTemplateMovementTimeAndDistance(t *testing.T) {
 		}
 
 		req := httptest.NewRequest("GET", "/api/templates/"+formatID(createdTemplateID), nil)
+		req.Header.Set("Authorization", "Bearer "+token)
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 
@@ -673,6 +676,7 @@ func TestWorkoutTemplateMovementTimeAndDistance(t *testing.T) {
 
 		// Verify distance
 		getReq := httptest.NewRequest("GET", "/api/templates/"+formatID(templateID), nil)
+		getReq.Header.Set("Authorization", "Bearer "+token)
 		getRec := httptest.NewRecorder()
 		router.ServeHTTP(getRec, getReq)
 
@@ -725,6 +729,7 @@ func TestWorkoutTemplateMovementTimeAndDistance(t *testing.T) {
 
 		// Verify updates
 		getReq := httptest.NewRequest("GET", "/api/templates/"+formatID(createdTemplateID), nil)
+		getReq.Header.Set("Authorization", "Bearer "+token)
 		getRec := httptest.NewRecorder()
 		router.ServeHTTP(getRec, getReq)
 
@@ -746,10 +751,10 @@ func TestWorkoutTemplateMovementTimeAndDistance(t *testing.T) {
 
 // TestWorkoutTemplateMovementIsRxAndIsPR tests is_rx and is_pr flags
 func TestWorkoutTemplateMovementIsRxAndIsPR(t *testing.T) {
-	router, cleanup := setupFullRouter(t)
+	router, login, cleanup := setupFullRouterWithUsers(t)
 	defer cleanup()
 
-	token, _ := auth.GenerateToken(1, "rx-pr@example.com", "user", testJWTSecret, time.Hour)
+	token := login("rx-pr", "user")
 
 	var createdTemplateID float64
 
@@ -794,6 +799,7 @@ func TestWorkoutTemplateMovementIsRxAndIsPR(t *testing.T) {
 		}
 
 		req := httptest.NewRequest("GET", "/api/templates/"+formatID(createdTemplateID), nil)
+		req.Header.Set("Authorization", "Bearer "+token)
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 
@@ -848,6 +854,7 @@ func TestWorkoutTemplateMovementIsRxAndIsPR(t *testing.T) {
 
 		// Verify is_pr
 		getReq := httptest.NewRequest("GET", "/api/templates/"+formatID(templateID), nil)
+		getReq.Header.Set("Authorization", "Bearer "+token)
 		getRec := httptest.NewRecorder()
 		router.ServeHTTP(getRec, getReq)
 
@@ -903,6 +910,7 @@ func TestWorkoutTemplateMovementIsRxAndIsPR(t *testing.T) {
 
 		// Verify both flags
 		getReq := httptest.NewRequest("GET", "/api/templates/"+formatID(templateID), nil)
+		getReq.Header.Set("Authorization", "Bearer "+token)
 		getRec := httptest.NewRecorder()
 		router.ServeHTTP(getRec, getReq)
 
@@ -956,6 +964,7 @@ func TestWorkoutTemplateMovementIsRxAndIsPR(t *testing.T) {
 
 		// Verify updates
 		getReq := httptest.NewRequest("GET", "/api/templates/"+formatID(createdTemplateID), nil)
+		getReq.Header.Set("Authorization", "Bearer "+token)
 		getRec := httptest.NewRecorder()
 		router.ServeHTTP(getRec, getReq)
 
@@ -981,10 +990,10 @@ func TestWorkoutTemplateMovementIsRxAndIsPR(t *testing.T) {
 
 // TestWorkoutTemplateMovementOrderIndex tests order_index preservation
 func TestWorkoutTemplateMovementOrderIndex(t *testing.T) {
-	router, cleanup := setupFullRouter(t)
+	router, login, cleanup := setupFullRouterWithUsers(t)
 	defer cleanup()
 
-	token, _ := auth.GenerateToken(1, "order-test@example.com", "user", testJWTSecret, time.Hour)
+	token := login("order-test", "user")
 
 	// Test 1: Create template with multiple movements - verify order is preserved
 	t.Run("Create_Multiple_Movements_Order_Preserved", func(t *testing.T) {
@@ -1031,6 +1040,7 @@ func TestWorkoutTemplateMovementOrderIndex(t *testing.T) {
 
 		// Retrieve and verify order
 		getReq := httptest.NewRequest("GET", "/api/templates/"+formatID(templateID), nil)
+		getReq.Header.Set("Authorization", "Bearer "+token)
 		getRec := httptest.NewRecorder()
 		router.ServeHTTP(getRec, getReq)
 
@@ -1111,6 +1121,7 @@ func TestWorkoutTemplateMovementOrderIndex(t *testing.T) {
 
 		// Verify new order
 		getReq := httptest.NewRequest("GET", "/api/templates/"+formatID(templateID), nil)
+		getReq.Header.Set("Authorization", "Bearer "+token)
 		getRec := httptest.NewRecorder()
 		router.ServeHTTP(getRec, getReq)
 
@@ -1137,10 +1148,10 @@ func TestWorkoutTemplateMovementOrderIndex(t *testing.T) {
 
 // TestWorkoutTemplateWODScoreValueAndDivision tests score_value and division attributes
 func TestWorkoutTemplateWODScoreValueAndDivision(t *testing.T) {
-	router, cleanup := setupFullRouter(t)
+	router, login, cleanup := setupFullRouterWithUsers(t)
 	defer cleanup()
 
-	token, _ := auth.GenerateToken(1, "wod-attrs@example.com", "user", testJWTSecret, time.Hour)
+	token := login("wod-attrs", "user")
 
 	var createdTemplateID float64
 
@@ -1183,6 +1194,7 @@ func TestWorkoutTemplateWODScoreValueAndDivision(t *testing.T) {
 		}
 
 		req := httptest.NewRequest("GET", "/api/templates/"+formatID(createdTemplateID), nil)
+		req.Header.Set("Authorization", "Bearer "+token)
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 
@@ -1241,6 +1253,7 @@ func TestWorkoutTemplateWODScoreValueAndDivision(t *testing.T) {
 
 			// Verify
 			getReq := httptest.NewRequest("GET", "/api/templates/"+formatID(templateID), nil)
+			getReq.Header.Set("Authorization", "Bearer "+token)
 			getRec := httptest.NewRecorder()
 			router.ServeHTTP(getRec, getReq)
 
@@ -1290,6 +1303,7 @@ func TestWorkoutTemplateWODScoreValueAndDivision(t *testing.T) {
 
 		// Verify
 		getReq := httptest.NewRequest("GET", "/api/templates/"+formatID(templateID), nil)
+		getReq.Header.Set("Authorization", "Bearer "+token)
 		getRec := httptest.NewRecorder()
 		router.ServeHTTP(getRec, getReq)
 
@@ -1337,6 +1351,7 @@ func TestWorkoutTemplateWODScoreValueAndDivision(t *testing.T) {
 
 		// Verify updates
 		getReq := httptest.NewRequest("GET", "/api/templates/"+formatID(createdTemplateID), nil)
+		getReq.Header.Set("Authorization", "Bearer "+token)
 		getRec := httptest.NewRecorder()
 		router.ServeHTTP(getRec, getReq)
 
@@ -1358,10 +1373,10 @@ func TestWorkoutTemplateWODScoreValueAndDivision(t *testing.T) {
 
 // TestWorkoutTemplateWODIsPR tests is_pr flag for WODs
 func TestWorkoutTemplateWODIsPR(t *testing.T) {
-	router, cleanup := setupFullRouter(t)
+	router, login, cleanup := setupFullRouterWithUsers(t)
 	defer cleanup()
 
-	token, _ := auth.GenerateToken(1, "wod-pr@example.com", "user", testJWTSecret, time.Hour)
+	token := login("wod-pr", "user")
 
 	// Test 1: Create WOD with is_pr=true
 	t.Run("Create_WOD_With_IsPR_True", func(t *testing.T) {
@@ -1397,6 +1412,7 @@ func TestWorkoutTemplateWODIsPR(t *testing.T) {
 
 		// Verify is_pr
 		getReq := httptest.NewRequest("GET", "/api/templates/"+formatID(templateID), nil)
+		getReq.Header.Set("Authorization", "Bearer "+token)
 		getRec := httptest.NewRecorder()
 		router.ServeHTTP(getRec, getReq)
 
@@ -1447,6 +1463,7 @@ func TestWorkoutTemplateWODIsPR(t *testing.T) {
 
 		// Verify is_pr defaults to false
 		getReq := httptest.NewRequest("GET", "/api/templates/"+formatID(templateID), nil)
+		getReq.Header.Set("Authorization", "Bearer "+token)
 		getRec := httptest.NewRecorder()
 		router.ServeHTTP(getRec, getReq)
 
@@ -1467,10 +1484,10 @@ func TestWorkoutTemplateWODIsPR(t *testing.T) {
 
 // TestWorkoutTemplateWODOrderIndex tests order_index preservation for WODs
 func TestWorkoutTemplateWODOrderIndex(t *testing.T) {
-	router, cleanup := setupFullRouter(t)
+	router, login, cleanup := setupFullRouterWithUsers(t)
 	defer cleanup()
 
-	token, _ := auth.GenerateToken(1, "wod-order@example.com", "user", testJWTSecret, time.Hour)
+	token := login("wod-order", "user")
 
 	// Test 1: Create template with multiple WODs - verify order
 	t.Run("Create_Multiple_WODs_Order_Preserved", func(t *testing.T) {
@@ -1511,6 +1528,7 @@ func TestWorkoutTemplateWODOrderIndex(t *testing.T) {
 
 		// Verify order
 		getReq := httptest.NewRequest("GET", "/api/templates/"+formatID(templateID), nil)
+		getReq.Header.Set("Authorization", "Bearer "+token)
 		getRec := httptest.NewRecorder()
 		router.ServeHTTP(getRec, getReq)
 
@@ -1541,10 +1559,10 @@ func TestWorkoutTemplateWODOrderIndex(t *testing.T) {
 
 // TestWorkoutTemplateFullCRUDAllAttributes tests complete CRUD with all attributes
 func TestWorkoutTemplateFullCRUDAllAttributes(t *testing.T) {
-	router, cleanup := setupFullRouter(t)
+	router, login, cleanup := setupFullRouterWithUsers(t)
 	defer cleanup()
 
-	token, _ := auth.GenerateToken(1, "full-crud@example.com", "user", testJWTSecret, time.Hour)
+	token := login("full-crud", "user")
 
 	var templateID float64
 
@@ -1623,6 +1641,7 @@ func TestWorkoutTemplateFullCRUDAllAttributes(t *testing.T) {
 		}
 
 		req := httptest.NewRequest("GET", "/api/templates/"+formatID(templateID), nil)
+		req.Header.Set("Authorization", "Bearer "+token)
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 
@@ -1733,6 +1752,7 @@ func TestWorkoutTemplateFullCRUDAllAttributes(t *testing.T) {
 
 		// Verify updates
 		getReq := httptest.NewRequest("GET", "/api/templates/"+formatID(templateID), nil)
+		getReq.Header.Set("Authorization", "Bearer "+token)
 		getRec := httptest.NewRecorder()
 		router.ServeHTTP(getRec, getReq)
 
@@ -1783,6 +1803,7 @@ func TestWorkoutTemplateFullCRUDAllAttributes(t *testing.T) {
 
 		// Verify deleted
 		getReq := httptest.NewRequest("GET", "/api/templates/"+formatID(templateID), nil)
+		getReq.Header.Set("Authorization", "Bearer "+token)
 		getRec := httptest.NewRecorder()
 		router.ServeHTTP(getRec, getReq)
 

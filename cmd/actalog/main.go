@@ -136,6 +136,13 @@ func main() {
 		log.Fatalf("[STARTUP] ✗ Failed to load configuration: %v", err)
 	}
 	fmt.Println("[STARTUP] ✓ Configuration loaded")
+	if err := cfg.ValidateJWTSecret(); err != nil {
+		log.Fatalf("[STARTUP] ✗ %v", err)
+	}
+	trustedProxies, err := middleware.ParseTrustedProxies(cfg.Server.TrustedProxies)
+	if err != nil {
+		log.Fatalf("[STARTUP] ✗ Invalid TRUSTED_PROXIES: %v", err)
+	}
 
 	// Initialize logger
 	appLogger, err := logger.New(logger.Config{
@@ -667,6 +674,14 @@ Full runbook: docs/security/PROTECTED_USERS.md#recovery`)
 	// Password reset: 3 attempts per hour per IP
 	passwordResetLimiter := middleware.NewRateLimiter(3, 1*time.Hour)
 
+	// Believe forwarding headers only from the configured proxies
+	authRateLimiter.TrustProxies(trustedProxies)
+	passwordResetLimiter.TrustProxies(trustedProxies)
+
+	if len(cfg.JWT.SecretKey) < configs.MinJWTSecretLength {
+		appLogger.Warn("JWT_SECRET is shorter than %d characters; generate a longer one with: openssl rand -hex 32", configs.MinJWTSecretLength)
+	}
+
 	// Wire audit logging for rate limit events
 	rateLimitAuditHook := func(ip string) {
 		auditLogService.LogEvent("rate_limit_exceeded", nil, nil, &ip, nil, nil)
@@ -678,6 +693,13 @@ Full runbook: docs/security/PROTECTED_USERS.md#recovery`)
 	r.Use(middleware.LoggingMiddleware(appLogger))
 	r.Use(middleware.CORS(cfg.App.CORSOrigins))
 	r.Use(middleware.SecurityHeaders)
+	r.Use(middleware.BodyLimit(middleware.BodyLimits{
+		Default:   2 << 20,  // 2 MB
+		Multipart: 12 << 20, // the largest upload handlers accept 10 MB files
+		Paths: map[string]int64{
+			"/api/admin/backups/upload": 2 << 30, // backups include uploaded images
+		},
+	}))
 
 	// Health check endpoint
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -750,19 +772,27 @@ Full runbook: docs/security/PROTECTED_USERS.md#recovery`)
 		r.Get("/movements/search", movementHandler.Search)
 		r.Get("/movements/{id}", movementHandler.GetByID)
 
+		// Standard items are public; custom ones are shown only to their creator
+		// and admins, so these routes identify the user when a token is sent.
+		identify := chi.Middlewares{
+			middleware.OptionalAuth(cfg.JWT.SecretKey),
+			middleware.CurrentUserState(userService.UserState),
+		}
+
 		// WOD routes (public for browsing standard WODs)
 		r.Get("/wods", wodHandler.ListWODs)
 		r.Get("/wods/standard", wodHandler.ListStandardWODs)
-		r.Get("/wods/search", wodHandler.SearchWODs)
-		r.Get("/wods/{id}", wodHandler.GetWOD)
+		r.With(identify...).Get("/wods/search", wodHandler.SearchWODs)
+		r.With(identify...).Get("/wods/{id}", wodHandler.GetWOD)
 
 		// Template routes (public for browsing standard templates)
 		r.Get("/templates", workoutTemplateHandler.ListStandardTemplates)
-		r.Get("/templates/{id}", workoutTemplateHandler.GetTemplate)
+		r.With(identify...).Get("/templates/{id}", workoutTemplateHandler.GetTemplate)
 
 		// Protected routes (require authentication)
 		r.Group(func(r chi.Router) {
 			r.Use(middleware.Auth(cfg.JWT.SecretKey))
+			r.Use(middleware.CurrentUserState(userService.UserState))
 
 			// ============================================================
 			// ACCOUNT ROUTES - No subscription required
@@ -913,8 +943,8 @@ Full runbook: docs/security/PROTECTED_USERS.md#recovery`)
 				r.Delete("/sessions/{session_id}/waitlist", phase4Handler.LeaveWaitlist)
 			}) // End of subscription-required routes
 
-			// Session waitlist info (read-only for authenticated users)
-			r.Get("/sessions/{session_id}/waitlist", phase4Handler.GetSessionWaitlist)
+			// The waitlist holds names and emails, so only session staff see it
+			r.With(schedulingHandler.SessionStaffOnly).Get("/sessions/{session_id}/waitlist", phase4Handler.GetSessionWaitlist)
 			r.Get("/sessions/{session_id}/waitlist/position", phase4Handler.GetUserWaitlistPosition)
 
 			// Class scheduling routes (read-only public, write requires subscription)
@@ -1249,6 +1279,11 @@ func FileServer(r chi.Router, path string, root http.FileSystem) {
 	path += "*"
 
 	r.Get(path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Serve files only: http.FileServer would list a directory's contents
+		if strings.HasSuffix(r.URL.Path, "/") {
+			http.NotFound(w, r)
+			return
+		}
 		fs.ServeHTTP(w, r)
 	}))
 }

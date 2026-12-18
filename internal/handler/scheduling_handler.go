@@ -1676,6 +1676,16 @@ func (h *SchedulingHandler) CoachCheckInReservation(w http.ResponseWriter, r *ht
 		}
 	}
 
+	if err := h.schedulingService.VerifyReservationInSession(reservationID, sessionID); err != nil {
+		if err == service.ErrReservationNotFound {
+			respondError(w, http.StatusNotFound, "Reservation not found")
+			return
+		}
+		h.logger.Error("Failed to verify reservation: %v", err)
+		respondError(w, http.StatusInternalServerError, "Failed to verify reservation")
+		return
+	}
+
 	if err := h.schedulingService.CheckInReservation(coachUserID, reservationID); err != nil {
 		if err == service.ErrReservationNotFound {
 			respondError(w, http.StatusNotFound, "Reservation not found")
@@ -1726,6 +1736,16 @@ func (h *SchedulingHandler) CoachMarkNoShow(w http.ResponseWriter, r *http.Reque
 			respondError(w, http.StatusInternalServerError, "Failed to verify access")
 			return
 		}
+	}
+
+	if err := h.schedulingService.VerifyReservationInSession(reservationID, sessionID); err != nil {
+		if err == service.ErrReservationNotFound {
+			respondError(w, http.StatusNotFound, "Reservation not found")
+			return
+		}
+		h.logger.Error("Failed to verify reservation: %v", err)
+		respondError(w, http.StatusInternalServerError, "Failed to verify reservation")
+		return
 	}
 
 	if err := h.schedulingService.MarkNoShow(coachUserID, reservationID); err != nil {
@@ -1788,4 +1808,27 @@ func (h *SchedulingHandler) CoachCompleteSession(w http.ResponseWriter, r *http.
 	}
 
 	respondJSON(w, http.StatusOK, map[string]string{"message": "Session completed successfully"})
+}
+
+// SessionStaffOnly restricts a route with a {session_id} parameter to admins and
+// to coaches of the organization that runs the session.
+func (h *SchedulingHandler) SessionStaffOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		userID, isAdmin := requestUser(r)
+		if !isAdmin {
+			sessionID, err := strconv.ParseInt(chi.URLParam(r, "session_id"), 10, 64)
+			if err != nil {
+				respondError(w, http.StatusBadRequest, "Invalid session ID")
+				return
+			}
+			if err := h.schedulingService.VerifyCoachAccessToSession(userID, sessionID); err != nil {
+				if err != service.ErrNotAuthorized && err != service.ErrClassSessionNotFound {
+					h.logger.Error("Failed to verify coach access: %v", err)
+				}
+				respondError(w, http.StatusForbidden, "Only staff for this session can view this")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }

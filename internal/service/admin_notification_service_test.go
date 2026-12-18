@@ -761,3 +761,17 @@ func TestUserEventConstants(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildHTMLBody_EscapesUserInput(t *testing.T) {
+	svc := createTestAdminNotificationService()
+	const markup = `<a href="https://evil.example">click</a>`
+	for _, eventType := range []string{UserEventRegistration, UserEventProfileUpdate, UserEventDisable} {
+		body := svc.buildHTMLBody(UserEventInfo{
+			EventType: eventType, TargetEmail: markup, TargetName: markup, ActorEmail: markup, ActorName: markup, Reason: markup,
+			Changes: map[string][2]string{"name": {markup, markup}},
+		})
+		if strings.Contains(body, "evil.example\">") {
+			t.Errorf("%v: user input reached the email as markup", eventType)
+		}
+	}
+}
